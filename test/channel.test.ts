@@ -25,6 +25,7 @@ import {
   CAP_WRITE_BASE,
   CAP_DND5E_RULES_MODERN,
   CAP_PF2E_NPC_WRITES,
+  CAP_PF2E_DRAFT_PROMPT_SAFE,
   CAP_PF2E_SHEET_WRITES,
   CAP_RESPONSE_SIG,
   ENVELOPE_VERSION,
@@ -1278,6 +1279,33 @@ describe("Channel response signing", () => {
     expect(live).toContain(CAP_PF2E_NPC_WRITES);
     expect(old).toContain(CAP_PF2E_NPC_WRITES);
     expect(capsOn("dnd5e", [pc(apis)])).not.toContain(CAP_PF2E_NPC_WRITES);
+  });
+
+  it("advertises the prompt-safe draft token with the signed draft lane only", async () => {
+    const { signer } = await ModuleResponseSigner.generate();
+    const capsOn = (version: string, signed: boolean) => {
+      stubGame({ pinned: agentPubB64, responder: true });
+      vi.stubGlobal("game", {
+        ...(globalThis as unknown as { game: object }).game,
+        system: { id: "pf2e", version },
+        release: { generation: 14 },
+      });
+      const registry = new ProcedureRegistry();
+      registerBuiltinProcedures(registry);
+      const channel = new Channel(registry, "0.0.0-test");
+      channel.start();
+      if (signed) channel.setResponseSigner(signer);
+      return channel.advertisedCapabilities();
+    };
+    const live = capsOn("8.7.0", true);
+    expect(live).toContain("pf2e.actor.upsert.v1");
+    expect(live).toContain(CAP_PF2E_DRAFT_PROMPT_SAFE);
+    // Unsigned, the draft lane is hidden, and its token with it.
+    const unsigned = capsOn("8.7.0", false);
+    expect(unsigned).not.toContain("pf2e.actor.upsert.v1");
+    expect(unsigned).not.toContain(CAP_PF2E_DRAFT_PROMPT_SAFE);
+    // Below the draft floor the lane is withheld.
+    expect(capsOn("8.5.1", true)).not.toContain(CAP_PF2E_DRAFT_PROMPT_SAFE);
   });
 
   it("does not advertise/sign when a signer is set but this client is NOT the responder", async () => {

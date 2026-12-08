@@ -1,6 +1,7 @@
 import { MODULE_ID } from "../constants.js";
 import { RpcError } from "../rpc/errors.js";
 import {
+  foundryHooks,
   gameItems,
   gamePacks,
   gameSettings,
@@ -42,7 +43,7 @@ import {
   type Dict,
   type Outcome,
 } from "./upsertShared.js";
-import { hasUnresolvedChoice, indexSlug } from "./pf2ePacks.js";
+import { indexSlug } from "./pf2ePacks.js";
 import type {
   ActorUpsertResultV1,
   EquipmentCompleteness,
@@ -51,8 +52,9 @@ import type {
 /**
  * `pf2e.actor.upsert.v1`: a Pathfinder 2e character DRAFT made from the apps.
  *
- * Every pf2e path below is source-derived (pf2e 8.6.1) and was never confirmed
- * against a live world. The procedure creates (or adopts, or finds by its
+ * The pf2e paths below are source-derived (pf2e 8.6.1); the ABC embed and its
+ * choice prompts were checked against a live pf2e 8.7.0 world on Foundry 14.
+ * The procedure creates (or adopts, or finds by its
  * binding) a `character` Actor carrying the name, the ownership and the level,
  * and — only when it creates the Actor — embeds the ancestry, heritage,
  * background and class Items the request names by slug, cloned from the
@@ -203,12 +205,14 @@ function worldSchemaVersion(): number {
 /** Resolve each requested ABC slug to a compendium Item source. Returns the
  * kept sources (in ABC order) and one warning per slug not kept. A kind whose
  * Item is already embedded with that slug (a re-send after the embed went
- * through but the result flag did not) is not embedded again. */
+ * through but the result flag did not) is not embedded again. An Item with an
+ * open ChoiceSet is kept: its prompt is closed during the embed (below). */
 async function abcSources(
   req: Pf2eActorUpsertV1,
   actor: ActorLike,
-): Promise<{ sources: Dict[]; warnings: string[] }> {
+): Promise<{ sources: Dict[]; kinds: AbcKind[]; warnings: string[] }> {
   const sources: Dict[] = [];
+  const kinds: AbcKind[] = [];
   const warnings: string[] = [];
   const embedded = contentsOf(actor.items);
   const requested = ABC_KINDS.filter(
@@ -220,7 +224,7 @@ async function abcSources(
           (item.system as Dict | undefined)?.slug === req.pf2e[kind],
       ),
   );
-  if (requested.length === 0) return { sources, warnings };
+  if (requested.length === 0) return { sources, kinds, warnings };
   const items = gameItems();
   if (typeof items?.fromCompendium !== "function")
     throw new RpcError(
@@ -243,14 +247,63 @@ async function abcSources(
     }
     // fromCompendium stamps `_stats.compendiumSource` (the Item's identity);
     // a plain toObject() would not.
-    const source = items.fromCompendium(doc);
-    if (hasUnresolvedChoice(source)) {
-      warnings.push(`abc_item_skipped:${wanted}`);
-      continue;
-    }
-    sources.push(source);
+    sources.push(items.fromCompendium(doc));
+    kinds.push(kind);
   }
-  return { sources, warnings };
+  return { sources, kinds, warnings };
+}
+
+/** How long the ABC embed may run before the draft is answered without it:
+ * well inside the channel's request deadline, so the handler always settles
+ * and the next request is served. */
+export const EMBED_BUDGET_MS = 7_000;
+
+/** The pf2e choice prompt (`PickAThingPrompt`, an ApplicationV2): Foundry
+ * calls `render<ClassName>` hooks when it renders. Checked against pf2e 8.7.0:
+ * a ChoiceSet with no selection opens it from inside the embed and waits for
+ * it; closed, the Item is still created with that choice left open. */
+const CHOICE_PROMPT_HOOK = "renderPickAThingPrompt";
+
+interface ChoicePromptLike {
+  item?: { slug?: unknown; actor?: { id?: unknown } | null } | null;
+  close?(): unknown;
+}
+
+/**
+ * Run `embed` with every pf2e choice prompt it opens for the Actor `actorId`
+ * closed at once, so no prompt waits on a Gamemaster who never sees it. Only
+ * prompts for that Actor are touched (a prompt a Gamemaster opens on another
+ * Actor stays), the hook is removed when the embed settles or the budget runs
+ * out, and without Foundry's Hooks the embed runs as it is. Never rejects on
+ * the budget: `finished` false means the embed was still running.
+ */
+export async function embedClosingPrompts(
+  actorId: string,
+  embed: () => unknown,
+): Promise<{ finished: boolean; openChoices: string[] }> {
+  const openChoices: string[] = [];
+  const hooks = foundryHooks();
+  const hookId = hooks?.on(CHOICE_PROMPT_HOOK, ((app: ChoicePromptLike) => {
+    if (app?.item?.actor?.id !== actorId) return;
+    const slug = app.item.slug;
+    const name = typeof slug === "string" && SLUG.test(slug) ? slug : "unknown";
+    if (!openChoices.includes(name) && openChoices.length < 16)
+      openChoices.push(name);
+    void Promise.resolve(app.close?.()).catch(() => undefined);
+  }) as (...args: never[]) => void);
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const finished = await Promise.race([
+      Promise.resolve(embed()).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), EMBED_BUDGET_MS);
+      }),
+    ]);
+    return { finished, openChoices };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (hookId !== undefined) hooks?.off?.(CHOICE_PROMPT_HOOK, hookId);
+  }
 }
 
 /**
@@ -384,17 +437,39 @@ export const pf2eActorUpsertV1: Procedure = async (payload) => {
     // Actor keeps its build, and its level is never rewritten.
     const abc = await abcSources(req, actor);
     warnings.push(...abc.warnings);
+    let missing = abc.warnings.length > 0;
     if (abc.sources.length > 0) {
-      if (typeof actor.createEmbeddedDocuments !== "function")
+      const embed = actor.createEmbeddedDocuments;
+      if (typeof embed !== "function")
         throw new RpcError(
           "unsupported_runtime",
           "Actor.createEmbeddedDocuments is unavailable",
         );
       // ONE call: pf2e expands the ABC grants and raises hit points only
       // through createEmbeddedDocuments, never through Actor.create's items.
-      await actor.createEmbeddedDocuments("Item", abc.sources);
+      const embedded = await embedClosingPrompts(id, () =>
+        embed.call(actor, "Item", abc.sources),
+      );
+      for (const slug of embedded.openChoices)
+        warnings.push(`abc_choice_open:${slug}`);
+      if (!embedded.finished) warnings.push("abc_embed_unfinished");
+      // Never a silent shell: every Item sent must be on the Actor now.
+      const present = contentsOf(actor.items);
+      for (const kind of abc.kinds) {
+        const wanted = req.pf2e[kind];
+        if (
+          !present.some(
+            (item) =>
+              item.type === kind &&
+              (item.system as Dict | undefined)?.slug === wanted,
+          )
+        ) {
+          warnings.push(`abc_item_not_embedded:${wanted}`);
+          missing = true;
+        }
+      }
     }
-    equipmentCompleteness = abc.warnings.length === 0 ? "complete" : "partial";
+    equipmentCompleteness = missing ? "partial" : "complete";
   }
 
   const result: ActorUpsertResultV1 = {

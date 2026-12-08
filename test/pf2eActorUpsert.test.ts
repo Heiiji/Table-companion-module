@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi, type Mock } from "vitest";
 import { MODULE_ID, SETTING_AGENT_USER } from "../src/constants.js";
 import { setAgentTableGate } from "../src/procedures/upsertShared.js";
 import {
+  EMBED_BUDGET_MS,
+  embedClosingPrompts,
   pf2eActorUpsertV1,
   validatePf2eActorUpsertV1,
   type Pf2eActorUpsertV1,
@@ -23,7 +25,10 @@ import type { ActorUpsertResultV1 } from "../src/procedures/actorUpsert.types.js
 const COMPANION_ID = "companion0000001";
 const SCHEMA = 0.959;
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 function run(payload: unknown): Promise<ActorUpsertResultV1> {
   return Promise.resolve(
@@ -197,6 +202,95 @@ function embedded(actor: FakeActor): Array<Record<string, unknown>> {
 function storedFlag(actor: FakeActor): Record<string, unknown> {
   return (actor.flags[MODULE_ID] as Record<string, unknown>)
     .pf2eUpsertV1 as Record<string, unknown>;
+}
+
+const PROMPT_HOOK = "renderPickAThingPrompt";
+
+interface Hooks {
+  call(hook: string, app: unknown): void;
+  count(): number;
+  off: Mock;
+}
+
+/** Foundry's Hooks registry, as far as `on` / `off` / `callAll` go. */
+function stubHooks(): Hooks {
+  const registered = new Map<
+    number,
+    { hook: string; fn: (a: unknown) => void }
+  >();
+  let next = 1;
+  const off = vi.fn((_hook: string, id: number) => registered.delete(id));
+  vi.stubGlobal("Hooks", {
+    on: (hook: string, fn: (a: unknown) => void) => {
+      registered.set(next, { hook, fn });
+      return next++;
+    },
+    off,
+  });
+  return {
+    call: (hook, app) => {
+      for (const h of [...registered.values()]) if (h.hook === hook) h.fn(app);
+    },
+    count: () => registered.size,
+    off,
+  };
+}
+
+/** A prompt the way pf2e 8.7.0 opens one: rendered, then awaited until it
+ * closes (no selection: the Item is still created, its choice left open). */
+function openPrompt(
+  hooks: Hooks | null,
+  actorId: string,
+  slug: string,
+): { closed: Promise<void>; isClosed: () => boolean } {
+  let close!: () => void;
+  let closed = false;
+  const done = new Promise<void>((resolve) => (close = resolve));
+  hooks?.call(PROMPT_HOOK, {
+    item: { slug, actor: { id: actorId } },
+    close: async () => {
+      closed = true;
+      close();
+    },
+  });
+  return { closed: done, isClosed: () => closed };
+}
+
+/** Every created Actor's embed opens a prompt per source carrying a ChoiceSet
+ * with no selection, plus one per `grants` slug, and waits for each. */
+function promptingEmbed(
+  world: World,
+  hooks: Hooks | null,
+  grants: string[] = [],
+): void {
+  const made = world.create.getMockImplementation()!;
+  world.create.mockImplementation(async (data, options) => {
+    const actor = await made(data, options);
+    const add = actor.createEmbeddedDocuments.getMockImplementation() as (
+      type: string,
+      sources: Array<Record<string, unknown>>,
+    ) => Promise<void>;
+    const embed = async (
+      type: string,
+      sources: Array<Record<string, unknown>>,
+    ) => {
+      const open = sources
+        .filter((src) =>
+          (
+            (src.system as { rules?: Array<Record<string, unknown>> }).rules ??
+            []
+          ).some((r) => r.key === "ChoiceSet" && r.selection == null),
+        )
+        .map((src) => (src.system as { slug: string }).slug)
+        .concat(grants);
+      for (const slug of open) await openPrompt(hooks, actor.id, slug).closed;
+      return add(type, sources);
+    };
+    actor.createEmbeddedDocuments.mockImplementation(
+      embed as unknown as () => void,
+    );
+    return actor;
+  });
 }
 
 describe("pf2e.actor.upsert.v1 validation", () => {
@@ -457,22 +551,24 @@ describe("pf2e.actor.upsert.v1 ABC items", () => {
     ).toEqual(["barbarian"]);
   });
 
-  it("skips an item whose ChoiceSet has no selection, and warns", async () => {
+  it("embeds an item whose ChoiceSet has no selection; its closed prompt is a warning", async () => {
     const packs = abcPacks();
     packs["pf2e.classes"][0].source.system = {
       slug: "barbarian",
-      rules: [
-        { key: "GrantItem", uuid: "Compendium.pf2e.classfeatures.Item.x" },
-        { key: "ChoiceSet", flag: "instinct", choices: [] },
-      ],
+      rules: [{ key: "ChoiceSet", flag: "instinct", choices: [] }],
     };
     const world = stubWorld([], { packs });
+    const hooks = stubHooks();
+    promptingEmbed(world, hooks);
     const result = await run(draft());
-    expect(result.warnings).toEqual(["abc_item_skipped:barbarian"]);
-    expect(result.equipmentCompleteness).toBe("partial");
+    expect(result.warnings).toEqual(["abc_choice_open:barbarian"]);
+    expect(result.equipmentCompleteness).toBe("complete");
     expect(
-      embedded(world.actors[0]).map((i) => (i.system as { slug: string }).slug),
-    ).toEqual(["human", "versatile-human", "barkeep"]);
+      world.actors[0].items.contents.map(
+        (i) => (i.system as { slug: string }).slug,
+      ),
+    ).toEqual(["human", "versatile-human", "barkeep", "barbarian"]);
+    expect(hooks.count()).toBe(0);
   });
 
   it("warns abc_pack_missing when a system pack is absent", async () => {
@@ -777,5 +873,127 @@ describe("pf2e.actor.upsert.v1 with the backend's table gate", () => {
     const result = await run(draft());
     expect(result).toMatchObject({ resultDocId: actor.id, outcome: "adopted" });
     expect(world.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("pf2e.actor.upsert.v1 choice prompts", () => {
+  it("closes the prompts a grant opens, embeds everything and reports each open choice", async () => {
+    const world = stubWorld();
+    const hooks = stubHooks();
+    promptingEmbed(world, hooks, ["clan-dagger", "instinct"]);
+    const result = await run(draft());
+    expect(result.warnings).toEqual([
+      "abc_choice_open:clan-dagger",
+      "abc_choice_open:instinct",
+    ]);
+    expect(result.equipmentCompleteness).toBe("complete");
+    expect(world.actors[0].items.contents.map((i) => i.type).sort()).toEqual(
+      ["ancestry", "background", "class", "heritage"].sort(),
+    );
+    // The hook is gone once the embed settled.
+    expect(hooks.count()).toBe(0);
+    expect(hooks.off).toHaveBeenCalledWith(PROMPT_HOOK, 1);
+  });
+
+  it("leaves a prompt for another Actor open", async () => {
+    stubWorld();
+    const hooks = stubHooks();
+    let other: ReturnType<typeof openPrompt> | undefined;
+    const result = await embedClosingPrompts("actor00000000001", async () => {
+      other = openPrompt(hooks, "someoneElse00001", "fighter");
+      await openPrompt(hooks, "actor00000000001", "fighter").closed;
+    });
+    expect(result).toEqual({ finished: true, openChoices: ["fighter"] });
+    expect(other!.isClosed()).toBe(false);
+    expect(hooks.count()).toBe(0);
+  });
+
+  it("serves two drafts back to back, each with its own hook", async () => {
+    const world = stubWorld();
+    const hooks = stubHooks();
+    promptingEmbed(world, hooks, ["instinct"]);
+    await run(draft());
+    const second = await run(draft({ characterId: "character-2" }));
+    expect(second.warnings).toEqual(["abc_choice_open:instinct"]);
+    expect(world.actors).toHaveLength(2);
+    expect(world.actors[1].items.contents).toHaveLength(4);
+    expect(hooks.count()).toBe(0);
+  });
+
+  it("answers within its budget when a prompt is never closed, never a silent shell, and the retry replays", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    const world = stubWorld();
+    // No Foundry Hooks: nothing closes the prompt, so the embed never ends.
+    promptingEmbed(world, null, ["instinct"]);
+    const pending = run(draft());
+    // The digest runs on the real event loop; wait until the embed started.
+    while (!world.actors[0]?.createEmbeddedDocuments.mock.calls.length)
+      await new Promise((resolve) => setImmediate(resolve));
+    await vi.advanceTimersByTimeAsync(EMBED_BUDGET_MS);
+    const result = await pending;
+    expect(result.outcome).toBe("created");
+    expect(result.equipmentCompleteness).toBe("partial");
+    expect(result.warnings).toEqual([
+      "abc_embed_unfinished",
+      "abc_item_not_embedded:human",
+      "abc_item_not_embedded:versatile-human",
+      "abc_item_not_embedded:barkeep",
+      "abc_item_not_embedded:barbarian",
+    ]);
+    const actor = world.actors[0];
+    expect(storedFlag(actor)).toMatchObject({
+      equipmentCompleteness: "partial",
+    });
+    // The next request is served at once: a replay, never a second embed.
+    await expect(run(draft())).resolves.toEqual(result);
+    expect(actor.createEmbeddedDocuments).toHaveBeenCalledTimes(1);
+  });
+
+  it("still rejects when the embed itself fails, and removes its hook", async () => {
+    const world = stubWorld();
+    const hooks = stubHooks();
+    const made = world.create.getMockImplementation()!;
+    world.create.mockImplementation(async (data, options) => {
+      const actor = await made(data, options);
+      actor.createEmbeddedDocuments.mockRejectedValueOnce(new Error("refused"));
+      return actor;
+    });
+    await expect(run(draft())).rejects.toThrow("refused");
+    expect(hooks.count()).toBe(0);
+  });
+
+  it("reports an Item the embed did not create", async () => {
+    const world = stubWorld();
+    stubHooks();
+    const made = world.create.getMockImplementation()!;
+    world.create.mockImplementation(async (data, options) => {
+      const actor = await made(data, options);
+      const add = actor.createEmbeddedDocuments.getMockImplementation() as (
+        type: string,
+        sources: Array<Record<string, unknown>>,
+      ) => Promise<void>;
+      const embed = (type: string, sources: Array<Record<string, unknown>>) =>
+        add(
+          type,
+          sources.filter((s) => s.type !== "heritage"),
+        );
+      actor.createEmbeddedDocuments.mockImplementation(
+        embed as unknown as () => void,
+      );
+      return actor;
+    });
+    const result = await run(draft());
+    expect(result.warnings).toEqual(["abc_item_not_embedded:versatile-human"]);
+    expect(result.equipmentCompleteness).toBe("partial");
+  });
+
+  it("reports an unreadable prompt item as unknown, once", async () => {
+    stubWorld();
+    const hooks = stubHooks();
+    const result = await embedClosingPrompts("a", async () => {
+      for (const slug of ["Not A Slug", "", "Not A Slug"])
+        await openPrompt(hooks, "a", slug).closed;
+    });
+    expect(result.openChoices).toEqual(["unknown"]);
   });
 });

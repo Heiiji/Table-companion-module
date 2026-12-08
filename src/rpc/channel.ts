@@ -13,6 +13,7 @@ import {
   CAP_WRITE_BASE,
   WRITE_BASE_PROCEDURES,
   CAP_DND5E_RULES_MODERN,
+  CAP_PF2E_DRAFT_PROMPT_SAFE,
   CAP_PF2E_NPC_WRITES,
   CAP_PF2E_SHEET_WRITES,
   CAP_RESPONSE_SIG,
@@ -293,6 +294,9 @@ export class Channel {
     // uses the character APIs, never the currency ones.
     if (caps.includes("pf2e.resources.v1")) caps.push(CAP_PF2E_NPC_WRITES);
     if (caps.includes("pf2e.card.v1")) caps.push(CONSUMABLE_USE_CAPABILITY);
+    // The prompt-safe draft rides the draft lane.
+    if (caps.includes("pf2e.actor.upsert.v1"))
+      caps.push(CAP_PF2E_DRAFT_PROMPT_SAFE);
     return caps.sort();
   }
 

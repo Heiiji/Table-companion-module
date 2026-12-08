@@ -194,6 +194,14 @@ export const CAP_PF2E_SHEET_WRITES = "pf2eSheetWritesV1";
  * actor type. NOT a procedure name — it has no handler. */
 export const CAP_PF2E_NPC_WRITES = "pf2eNpcWritesV1";
 
+/** Capability token advertised alongside `pf2e.actor.upsert.v1`: this build
+ * closes the pf2e choice prompts the draft's ancestry, heritage, background
+ * and class open while they are embedded (the Items are created with those
+ * choices left open for the Gamemaster), so the procedure never waits on a
+ * prompt nobody answers. Apps send a draft only when the world advertises it.
+ * NOT a procedure name — it has no handler. */
+export const CAP_PF2E_DRAFT_PROMPT_SAFE = "pf2eDraftPromptSafeV1";
+
 /** The lanes that take `base` (the `CAP_WRITE_BASE` token rides them). */
 export const WRITE_BASE_PROCEDURES = [
   "actor.resources.v1",

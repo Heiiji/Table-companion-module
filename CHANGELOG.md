@@ -4,6 +4,12 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A Pathfinder 2e character draft from the companion app no longer stalls on a choice prompt nobody answers. The module closes the choice prompts its ancestry, heritage, background and class open, so Foundry creates every item with those choices left for the Gamemaster. The result lists each open choice and any item that was not created. A class or heritage with its own choice is no longer skipped. The `pf2eDraftPromptSafeV1` capability tells the apps this build is safe to send drafts to.
+
 ## [0.34.3] - 2026-11-24
 
 ### Fixed
