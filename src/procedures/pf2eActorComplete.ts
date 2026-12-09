@@ -325,9 +325,30 @@ export const pf2eActorCompleteV1: Procedure = async (payload) => {
   };
 
   // Resolve everything before the first write.
+  // A feat may be taken more than once (Assurance, Skill Training, Additional
+  // Lore): an entry is present when a feat of its slug sits at its location;
+  // the entries left over are matched, one each, to that slug's feats
+  // elsewhere (granted, or placed by the Gamemaster), and only the rest are
+  // created. A replay therefore doubles nothing.
   const feats: Dict[] = [];
-  for (const feat of req.feats) {
-    if (present("feat", feat.slug)) {
+  const featsOnActor = items.filter((i) => i.type === "feat");
+  const claimed = new Set<ActorItemLike>();
+  const atLocation = req.feats.map((feat) => {
+    const found = featsOnActor.find(
+      (i) =>
+        !claimed.has(i) &&
+        itemSlug(i) === feat.slug &&
+        (i.system as Dict | undefined)?.location === feat.location,
+    );
+    if (found) claimed.add(found);
+    return found !== undefined;
+  });
+  for (const [index, feat] of req.feats.entries()) {
+    const elsewhere = atLocation[index]
+      ? undefined
+      : featsOnActor.find((i) => !claimed.has(i) && itemSlug(i) === feat.slug);
+    if (elsewhere) claimed.add(elsewhere);
+    if (atLocation[index] || elsewhere) {
       warnings.push(`item_present:${feat.slug}`);
       continue;
     }

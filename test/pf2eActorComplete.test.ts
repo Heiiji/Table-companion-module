@@ -1116,3 +1116,66 @@ describe("pf2e.actor.complete.v1 choice prompts", () => {
     }
   });
 });
+
+describe("pf2e.actor.complete.v1 repeatable feats", () => {
+  const twice = (): Pf2eActorCompleteV1["feats"] => [
+    {
+      slug: "assurance",
+      location: "skill-2",
+      choices: { assurance: "athletics" },
+    },
+    {
+      slug: "assurance",
+      location: "skill-4",
+      choices: { assurance: "acrobatics" },
+    },
+  ];
+  const assurances = (actor: FakeActor) =>
+    actor.items.contents.filter(
+      (i) => (i.system as { slug?: string }).slug === "assurance",
+    );
+
+  it("creates a feat taken twice twice, and a replay doubles nothing", async () => {
+    const actor = character();
+    stubWorld([actor]);
+    const first = await run(request({ feats: twice() }));
+    expect(first.written.feats).toBe(2);
+    expect(first.completeness).toBe("full");
+    expect(
+      assurances(actor).map((i) => (i.system as { location: string }).location),
+    ).toEqual(["skill-2", "skill-4"]);
+    const replay = await run(
+      request({ feats: twice(), completionRevision: 2 }),
+    );
+    expect(replay.written.feats).toBe(0);
+    expect(replay.warnings).toContain("item_present:assurance");
+    expect(
+      replay.warnings.filter((w) => w === "item_present:assurance"),
+    ).toHaveLength(2);
+    expect(assurances(actor)).toHaveLength(2);
+  });
+
+  it.each([
+    ["at one of the requested slots", "skill-4"],
+    ["granted, with no slot", null],
+  ])(
+    "creates only the missing one when one is already on the Actor %s",
+    async (_label, location) => {
+      const actor = character();
+      actor.items.contents.push(
+        item({
+          id: "gmfeat0000000001",
+          type: "feat",
+          system: { slug: "assurance", location },
+        }),
+      );
+      stubWorld([actor]);
+      const result = await run(request({ feats: twice() }));
+      expect(result.written.feats).toBe(1);
+      expect(
+        result.warnings.filter((w) => w === "item_present:assurance"),
+      ).toHaveLength(1);
+      expect(assurances(actor)).toHaveLength(2);
+    },
+  );
+});
