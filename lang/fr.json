@@ -79,7 +79,8 @@
         "pairingRefusedOwnsActor": "Table Companion : demande d’appairage refusée pour l’utilisateur Foundry « {name} » : cet utilisateur possède un acteur, et l’utilisateur de service de l’application n’en possède aucun. Un compte joueur ne peut pas s’appairer comme l’application.",
         "pairingRefusedOtherPending": "Table Companion : demande d’appairage de l’utilisateur Foundry « {name} » ignorée, car celle de « {pending} » attend encore. Acceptez ou ignorez d’abord celle-ci dans la configuration de Table Companion.",
         "noSigner": "Table Companion : ce navigateur n’a pas pu créer de clé de signature, le service de l’application ne peut donc pas se fier aux réponses de ce monde. Utilisez un navigateur récent en https.",
-        "insecureContext": "Table Companion a besoin d’une connexion sécurisée (HTTPS, ou localhost) et d’un navigateur récent : ce navigateur ne peut pas vérifier les signatures, ce que le http simple bloque, l’application ne peut donc pas se connecter. Voir la configuration de Table Companion."
+        "insecureContext": "Table Companion a besoin d’une connexion sécurisée (HTTPS, ou localhost) et d’un navigateur récent : ce navigateur ne peut pas vérifier les signatures, ce que le http simple bloque, l’application ne peut donc pas se connecter. Voir la configuration de Table Companion.",
+        "procedureFailed": "Table Companion : la requête « {procedure} » de l’application a échoué dans ce monde. La console du navigateur (F12) en donne le détail."
       },
       "password": {
         "title": "Mot de passe Companion",

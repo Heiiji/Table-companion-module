@@ -79,7 +79,8 @@
         "pairingRefusedOwnsActor": "Table Companion: refused a pairing request from the Foundry user \"{name}\": that user owns an Actor, and the app's service user owns none. A player account cannot pair as the app.",
         "pairingRefusedOtherPending": "Table Companion: ignored a pairing request from the Foundry user \"{name}\" because the request from \"{pending}\" is still waiting. Trust or ignore that one first in Table Companion setup.",
         "noSigner": "Table Companion: this browser could not create a signing key, so the app's backend cannot trust this world's replies. Use a current browser over https.",
-        "insecureContext": "Table Companion needs a secure connection (HTTPS, or localhost) and a current browser: this browser cannot check signatures, which plain http blocks, so the app cannot connect. See Table Companion setup."
+        "insecureContext": "Table Companion needs a secure connection (HTTPS, or localhost) and a current browser: this browser cannot check signatures, which plain http blocks, so the app cannot connect. See Table Companion setup.",
+        "procedureFailed": "Table Companion: the app's request \"{procedure}\" failed in this world. The browser console (F12) has the details."
       },
       "password": {
         "title": "Companion password",
