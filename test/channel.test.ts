@@ -1,5 +1,5 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { Channel, claimRequest, failureMessage } from "../src/rpc/channel.js";
+import { Channel, claimRequest } from "../src/rpc/channel.js";
 import { ProcedureRegistry } from "../src/rpc/registry.js";
 import { registerBuiltinProcedures } from "../src/procedures/index.js";
 import { RpcError } from "../src/rpc/errors.js";
@@ -668,7 +668,7 @@ describe("Channel.onMessage", () => {
     expect((err.error as Fields).code).toBe("unknown_procedure");
   });
 
-  it("maps a throwing handler to procedure_failed with its first line", async () => {
+  it("maps a throwing handler to procedure_failed with a generic message", async () => {
     stubGame({ pinned: agentPubB64 });
     startChannel();
     await deliver(
@@ -677,25 +677,8 @@ describe("Channel.onMessage", () => {
     const [err] = emitted("rpc.error");
     expect(err.id).toBe("b1");
     expect((err.error as Fields).code).toBe("procedure_failed");
-    expect((err.error as Fields).message).toBe(
-      "module procedure failed: kaboom",
-    );
-  });
-
-  it("masks quoted text and document ids, and never sends the stack", async () => {
-    stubGame({ pinned: agentPubB64 });
-    vi.stubGlobal("ui", { notifications: { warn: vi.fn() } });
-    startChannel();
-    await deliver(
-      await sign(agentEnv("rpc.request", { id: "b3", proc: "pf2e.boom" })),
-    );
-    expect((emitted("rpc.error")[0].error as Fields).message).toBe(
-      "module procedure failed: Actor … refused … item",
-    );
-    expect(failureMessage(new Error("x".repeat(400)))).toHaveLength(
-      "module procedure failed: ".length + 160,
-    );
-    expect(failureMessage("not an error")).toBe("module procedure failed");
+    // An unexpected exception's text can name internals; it stays in the log.
+    expect((err.error as Fields).message).toBe("module procedure failed");
   });
 
   it("tells the Gamemaster once per 30 s when a Pathfinder request fails", async () => {

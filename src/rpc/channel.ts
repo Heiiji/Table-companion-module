@@ -66,21 +66,6 @@ function notify(kind: "warn" | "info", message: string): void {
 /** At most one failure notice per procedure in this window. */
 const FAILURE_NOTICE_INTERVAL_MS = 30_000;
 
-/** The caller-facing text of an unexpected failure: the error's first line,
- * with quoted text and Foundry document ids masked (they can carry world
- * data), cut to 160 characters. Never the stack. */
-export function failureMessage(err: unknown): string {
-  const raw = err instanceof Error ? err.message : "";
-  const detail = (raw.split("\n")[0] ?? "")
-    .replace(/"[^"]*"|'[^']*'|«[^»]*»|`[^`]*`/g, "…")
-    .replace(/\b[A-Za-z0-9]{16}\b/g, "…")
-    .trim()
-    .slice(0, 160);
-  return detail
-    ? `module procedure failed: ${detail}`
-    : "module procedure failed";
-}
-
 /** Snapshot of the agent <-> module link, surfaced to the status UI and the
  * public API. */
 export interface LinkStatus {
@@ -918,9 +903,9 @@ export class Channel {
       }
       // A handler may throw a structured RpcError (permission_denied,
       // invalid_args, …) whose message is written for the caller. Anything else
-      // is an unexpected failure: the wire carries its first line only, cut
-      // short, with quoted text and document ids masked; the whole error and
-      // its stack stay in this browser's log.
+      // is an unexpected failure: its text can name internals (document ids,
+      // stack details), so it stays in this browser's log and the wire carries a
+      // generic message.
       await this.sendError(
         signer,
         sender,
@@ -928,7 +913,7 @@ export class Channel {
         proc,
         err instanceof RpcError
           ? { code: err.code, message: err.message }
-          : { code: "procedure_failed", message: failureMessage(err) },
+          : { code: "procedure_failed", message: "module procedure failed" },
       );
     } finally {
       if (timer) clearTimeout(timer);
