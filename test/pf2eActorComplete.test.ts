@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { MODULE_ID, SETTING_AGENT_USER } from "../src/constants.js";
 import { setAgentTableGate } from "../src/procedures/upsertShared.js";
 import { pf2eActorCompleteV1 } from "../src/procedures/pf2eActorComplete.js";
+import { EMBED_BUDGET_MS } from "../src/procedures/pf2eActorUpsert.js";
 import {
   validatePf2eActorCompleteV1,
   type Pf2eActorCompleteResultV1,
@@ -1024,5 +1025,94 @@ describe("pf2e.actor.complete.v1 with the backend's table gate", () => {
       tableId: "table-1",
       previous: [{ tableId: "table-2", characterId: "character-9" }],
     });
+  });
+});
+
+describe("pf2e.actor.complete.v1 choice prompts", () => {
+  const PROMPT_HOOK = "renderPickAThingPrompt";
+
+  /** Foundry's Hooks registry, as far as `on` / `off` go; `call` renders. */
+  function stubHooks() {
+    const registered = new Map<number, (app: unknown) => void>();
+    let next = 1;
+    vi.stubGlobal("Hooks", {
+      on: (hook: string, fn: (app: unknown) => void) => {
+        if (hook === PROMPT_HOOK) registered.set(next, fn);
+        return next++;
+      },
+      off: (_hook: string, id: number) => registered.delete(id),
+    });
+    return {
+      call: (app: unknown) => [...registered.values()].forEach((f) => f(app)),
+      count: () => registered.size,
+    };
+  }
+
+  /** The feat embed brings a granted item whose choice prompt pf2e opens and
+   * waits on, the way pf2e 8.7.0 does: it settles only once closed. */
+  function grantingEmbed(
+    actor: FakeActor,
+    hooks: ReturnType<typeof stubHooks> | null,
+  ): void {
+    const add = actor.createEmbeddedDocuments.getMockImplementation() as (
+      type: string,
+      data: Array<Record<string, unknown>>,
+    ) => Promise<unknown>;
+    const embed = async (
+      type: string,
+      data: Array<Record<string, unknown>>,
+    ): Promise<unknown> => {
+      if (data[0]?.type === "feat")
+        await new Promise<void>((resolve) =>
+          hooks?.call({
+            item: { slug: "granted-choice", actor: { id: ACTOR_ID } },
+            close: resolve,
+          }),
+        );
+      return add(type, data);
+    };
+    actor.createEmbeddedDocuments.mockImplementation(
+      embed as unknown as () => void,
+    );
+  }
+
+  it("closes a prompt a granted item opens, and settles the request", async () => {
+    const actor = character();
+    stubWorld([actor]);
+    const hooks = stubHooks();
+    grantingEmbed(actor, hooks);
+    const result = await run(request());
+    expect(result.written.feats).toBe(2);
+    expect(result.warnings).toEqual(["item_skipped:granted-choice"]);
+    expect(result.completeness).toBe("partial");
+    expect(hooks.count()).toBe(0);
+    expect(storedFlag(actor)).toMatchObject({ revision: 1 });
+  });
+
+  it("answers within the embed budget when no prompt can be closed, and records nothing", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const actor = character();
+      stubWorld([actor]);
+      // No Foundry Hooks: nothing closes the prompt, the embed never ends.
+      grantingEmbed(actor, null);
+      const pending = run(request());
+      while (!actor.createEmbeddedDocuments.mock.calls.length)
+        await new Promise((resolve) => setImmediate(resolve));
+      await vi.advanceTimersByTimeAsync(EMBED_BUDGET_MS);
+      const result = await pending;
+      expect(result.completeness).toBe("partial");
+      expect(result.warnings).toEqual([
+        "item_skipped:sudden-charge",
+        "item_skipped:assurance",
+        "item_skipped:tanglefoot",
+        "item_skipped:heal",
+        "item_skipped:greataxe",
+        "item_skipped:warfare-lore",
+      ]);
+      expect(storedFlag(actor)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

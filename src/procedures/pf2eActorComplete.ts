@@ -26,6 +26,7 @@ import {
   type Dict,
 } from "./upsertShared.js";
 import { PackLookup } from "./pf2ePacks.js";
+import { embedClosingPrompts } from "./pf2eActorUpsert.js";
 import {
   type Pf2eActorCompleteV1,
   ACTOR_TYPE,
@@ -477,34 +478,57 @@ export const pf2eActorCompleteV1: Procedure = async (payload) => {
   }
 
   // One createEmbeddedDocuments per family; spells after their entries so
-  // each spell carries its entry's new id.
+  // each spell carries its entry's new id. An item a granted item brings may
+  // open a pf2e choice prompt on the Gamemaster's screen: every such prompt
+  // is closed, its choice reported open, and the whole write runs inside the
+  // draft's embed budget so the request always settles.
   const written = { feats: 0, spells: 0, equipment: 0, lores: 0 };
-  written.feats = (await createItems(actor, feats)).length;
-  const newEntries = castings.filter((c) => c.entry);
-  const createdEntries = await createItems(
-    actor,
-    newEntries.map((c) => c.entry!),
-  );
-  if (createdEntries.length !== newEntries.length)
-    throw new Error("Foundry did not return the created spellcasting entries");
-  newEntries.forEach((c, i) => {
-    c.entryId = String(createdEntries[i].id ?? createdEntries[i]._id);
+  const slugOf = (s: Dict): string => String(itemSlug(s));
+  // The slugs not yet created, per family, for an embed past its budget.
+  const waiting = {
+    feats: feats.map(slugOf),
+    spells: castings.flatMap((c) => c.spells.map(slugOf)),
+    equipment: equipment.map(slugOf),
+    lores: lores.map((l) => sluggified(String(l.name))),
+  };
+  const embedded = await embedClosingPrompts(String(actor.id), async () => {
+    written.feats = (await createItems(actor, feats)).length;
+    waiting.feats = [];
+    const newEntries = castings.filter((c) => c.entry);
+    const createdEntries = await createItems(
+      actor,
+      newEntries.map((c) => c.entry!),
+    );
+    if (createdEntries.length !== newEntries.length)
+      throw new Error(
+        "Foundry did not return the created spellcasting entries",
+      );
+    newEntries.forEach((c, i) => {
+      c.entryId = String(createdEntries[i].id ?? createdEntries[i]._id);
+    });
+    const spells = castings.flatMap((c) =>
+      c.spells.map((s) => {
+        const system = s.system as Dict;
+        return {
+          ...s,
+          system: {
+            ...system,
+            location: { ...(system.location as Dict), value: c.entryId },
+          },
+        };
+      }),
+    );
+    written.spells = (await createItems(actor, spells)).length;
+    waiting.spells = [];
+    written.equipment = (await createItems(actor, equipment)).length;
+    waiting.equipment = [];
+    written.lores = (await createItems(actor, lores)).length;
+    waiting.lores = [];
   });
-  const spells = castings.flatMap((c) =>
-    c.spells.map((s) => {
-      const system = s.system as Dict;
-      return {
-        ...s,
-        system: {
-          ...system,
-          location: { ...(system.location as Dict), value: c.entryId },
-        },
-      };
-    }),
-  );
-  written.spells = (await createItems(actor, spells)).length;
-  written.equipment = (await createItems(actor, equipment)).length;
-  written.lores = (await createItems(actor, lores)).length;
+  for (const s of embedded.openChoices) warnings.push(`item_skipped:${s}`);
+  if (!embedded.finished)
+    for (const s of Object.values(waiting).flat())
+      warnings.push(`item_skipped:${s}`);
 
   const result: Pf2eActorCompleteResultV1 = {
     completeness: warnings.every((w) => w.startsWith("item_present:"))
@@ -513,6 +537,9 @@ export const pf2eActorCompleteV1: Procedure = async (payload) => {
     warnings,
     written,
   };
+  // Past the budget the write may still land: the revision stays unrecorded,
+  // so a re-send applies again and finds what landed present.
+  if (!embedded.finished) return result;
   await actor.update({
     [`flags.${MODULE_ID}.${FLAG_KEYS.pf2eComplete}`]: {
       schemaVersion: 1,
