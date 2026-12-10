@@ -4,6 +4,17 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- When a Pathfinder 2e request from the companion app fails unexpectedly, the Gamemaster sees one notice naming it and pointing to the browser console, at most once every 30 seconds per request.
+
+### Fixed
+
+- Completing a Pathfinder 2e character from the companion app no longer leaves a choice prompt waiting on the Gamemaster's screen. The request always answers, and a choice left open is reported.
+- A Pathfinder 2e feat taken more than once, such as Assurance or Skill Training, is now added for each copy the completion requests, without doubling when the request is sent again.
+
 ## [0.34.4] - 2026-12-08
 
 ### Fixed
