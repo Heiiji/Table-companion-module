@@ -62,6 +62,14 @@ export class PackLookup {
       this.#docs.set(`${packId}/${id}`, docs.get(id) ?? null);
   }
 
+  /** The slugs of the pack's entries with these ids, once the pack was
+   * `prefetch`ed; an id the pack does not hold is left out. */
+  slugsOf(packId: string, ids: string[]): string[] {
+    return [...(this.#indexes.get(packId) ?? [])]
+      .filter(([, id]) => ids.includes(id))
+      .map(([slug]) => slug);
+  }
+
   async source(packId: string, wanted: string): Promise<Dict | "missing"> {
     await this.prefetch(packId, [wanted]);
     const id = this.#indexes.get(packId)?.get(wanted);

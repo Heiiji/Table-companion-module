@@ -14,6 +14,7 @@ import {
   FLAG_KEYS,
   flagRecord,
   flagValue,
+  OWNERSHIP_NONE,
   OWNERSHIP_OWNER,
   parseStoredResult,
   PF2E_REQUIREMENT,
@@ -48,7 +49,8 @@ import {
  * it never deletes or rewrites an item already on the Actor, never lowers a
  * rank, never replaces a boost already chosen, and never writes
  * `system.abilities` (manual mode), saves, perception, class DC, level or hit
- * points. The completing user must own the Actor in Foundry at apply time.
+ * points. The completing user must own the Actor in Foundry at apply time;
+ * the one Actor it is given is the draft nobody owns yet (`claimsDraft`).
  */
 
 /** The Actor named by the request, bound to this character and created by
@@ -83,21 +85,36 @@ function targetActor(req: Pf2eActorCompleteV1): ActorLike {
   return actor;
 }
 
+/** True while the Actor's ownership is still what the draft lane writes for a
+ * seat with no Foundry user: no default access and no entry but the paired
+ * service user's. Any other map is a Gamemaster's doing in Foundry. */
+function claimsDraft(actor: ActorLike): boolean {
+  const ownership = actor.ownership ?? {};
+  const paired = pairedAgentUserId();
+  return (
+    ownership.default === OWNERSHIP_NONE &&
+    Object.keys(ownership).every((key) => key === "default" || key === paired)
+  );
+}
+
 /** The completing user must exist, be a plain player (not a GM, not the
- * paired service user) and own the Actor right now. */
-function assertCompletingOwner(actor: ActorLike, userId: string): void {
+ * paired service user) and own the Actor right now. One Actor is not refused
+ * for its ownership: the draft made before the seat had a Foundry user, which
+ * nobody owns and no lane writes again. Returns true for it: the completion
+ * then makes the seat's user its owner with its first write. */
+function assertCompletingOwner(actor: ActorLike, userId: string): boolean {
   const user = gameUsers()?.get(userId);
-  if (
-    userId === "default" ||
-    !user ||
-    user.isGM === true ||
-    userId === pairedAgentUserId() ||
-    actor.ownership?.[userId] !== OWNERSHIP_OWNER
-  )
-    throw new RpcError(
-      "permission_denied",
-      "the completing user must be a player who owns the Actor",
-    );
+  const player =
+    userId !== "default" &&
+    !!user &&
+    user.isGM !== true &&
+    userId !== pairedAgentUserId();
+  if (player && actor.ownership?.[userId] === OWNERSHIP_OWNER) return false;
+  if (player && claimsDraft(actor)) return true;
+  throw new RpcError(
+    "permission_denied",
+    "the completing user must be a player who owns the Actor",
+  );
 }
 
 function actorLevel(actor: ActorLike): unknown {
@@ -180,6 +197,18 @@ function preselect(source: Dict, choices: Record<string, string>): boolean {
   return true;
 }
 
+/** The compendium ids of everything a kit holds, a container's contents
+ * included. Source-derived (pf2e 8.7.0, `KitPF2e.createGrantedItems`): a kit
+ * lists its items under `system.items`, each by `uuid`, a container's own
+ * under its `items`. */
+function kitEntryIds(entries: unknown): string[] {
+  if (typeof entries !== "object" || entries === null) return [];
+  return Object.values(entries as Record<string, Dict | null>).flatMap((e) => [
+    ...(typeof e?.uuid === "string" ? [e.uuid.split(".").pop()!] : []),
+    ...kitEntryIds(e?.items),
+  ]);
+}
+
 function sluggified(name: string): string {
   return name
     .toLowerCase()
@@ -247,7 +276,7 @@ export const pf2eActorCompleteV1: Procedure = async (payload) => {
   );
   const req = validatePf2eActorCompleteV1(payload);
   const actor = targetActor(req);
-  assertCompletingOwner(actor, req.foundryUserId);
+  const claims = assertCompletingOwner(actor, req.foundryUserId);
   if (actorLevel(actor) !== req.level)
     throw new RpcError(
       "level_mismatch",
@@ -410,11 +439,29 @@ export const pf2eActorCompleteV1: Procedure = async (payload) => {
       spells,
     });
   }
+  // pf2e never embeds a kit: it embeds what the kit holds (source-derived,
+  // pf2e 8.7.0), so no item of the kit's own slug ever sits on the Actor. A
+  // kit is present when the Actor holds one of its items; a kit inside a kit
+  // is seen through the outer kit's other items only. The price: a kit taken
+  // after the Actor already held one of those items is not added. This lane
+  // only adds, so a kit left out is the safer mistake than one doubled each
+  // time a ration is eaten.
+  const kitPresent = (kit: Dict): boolean => {
+    const held = packs.slugsOf(
+      PACKS.equipment,
+      kitEntryIds((kit.system as Dict | undefined)?.items),
+    );
+    return items.some((i) => held.includes(String(itemSlug(i))));
+  };
   const equipment: Dict[] = [];
   for (const entry of req.equipment) {
     const source = await packs.source(PACKS.equipment, entry.slug);
     if (source === "missing") warnings.push(`item_not_found:${entry.slug}`);
-    else if (present(String(source.type), entry.slug))
+    else if (
+      source.type === "kit"
+        ? kitPresent(source)
+        : present(String(source.type), entry.slug)
+    )
       warnings.push(`item_present:${entry.slug}`);
     else if (!preselect(source, {}))
       warnings.push(`item_skipped:${entry.slug}`);
@@ -446,10 +493,13 @@ export const pf2eActorCompleteV1: Procedure = async (payload) => {
     });
   }
 
-  // ONE actor update: skill ranks (raised, never lowered) and the level
-  // boosts (a level Foundry already filled is left alone).
+  // ONE actor update: the unowned draft's owner, skill ranks (raised, never
+  // lowered) and the level boosts (a level Foundry already filled is left
+  // alone).
   const system = sourceSystem(actor);
-  const update: Dict = {};
+  const update: Dict = claims
+    ? { [`ownership.${req.foundryUserId}`]: OWNERSHIP_OWNER }
+    : {};
   for (const [skill, rank] of Object.entries(req.skills)) {
     const current = Number(valueAt(system, `skills.${skill}.rank`) ?? 0);
     if (rank > current) update[`system.skills.${skill}.rank`] = rank;

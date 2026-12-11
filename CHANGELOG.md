@@ -4,6 +4,13 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Sending a Pathfinder 2e completion again no longer adds a kit's contents a second time. Foundry replaces a kit, such as the Adventurer's Pack, with the items it holds, so the kit now counts as present once the character holds one of those items.
+- A Pathfinder 2e character drafted before its player's seat was linked to a Foundry user can now be completed. While nobody owns the Actor and its ownership is as the draft left it, the completion makes the seat's Foundry user its owner. An Actor that someone else was given, or whose default access was changed, is still refused.
+
 ## [0.34.5] - 2026-12-11
 
 ### Added

@@ -121,7 +121,10 @@ Gamemaster can open setup from the console with
   draft from the app — attribute boosts, skill ranks, lores, feats, spells and equipment found by slug
   in the system's compendiums (`pf2e.actor.complete.v1`). It only adds: nothing already on the Actor is
   removed or rewritten, the level is never changed, an item that would open a choice dialog is skipped
-  with a warning, and the completing user must own the Actor in Foundry at the time it applies.
+  with a warning, and the completing user must own the Actor in Foundry at the time it applies. A draft
+  nobody owns yet — made before the player's seat was linked to a Foundry user, its ownership untouched
+  since — goes to that user with the completion. A kit counts as present once the Actor holds one of
+  its items, so sending a completion again never adds a kit's contents twice.
 - **Pathfinder 2e live counters:** on pf2e 8.5.1 or a later 8.x on Foundry 14, a linked character's hit points, temporary
   hit points, hero points, conditions and inventory are written from the app (`pf2e.resources.v1`):
   quantities of the items the app mirrors (0 deletes), and items added in the app found by slug in the

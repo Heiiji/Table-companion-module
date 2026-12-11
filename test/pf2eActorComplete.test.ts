@@ -1179,3 +1179,181 @@ describe("pf2e.actor.complete.v1 repeatable feats", () => {
     },
   );
 });
+
+describe("pf2e.actor.complete.v1 kits", () => {
+  // SYNTHETIC, shape-only (source-derived, pf2e 8.7.0): a kit lists what it
+  // holds by compendium uuid, a container's contents under the container, and
+  // pf2e embeds those items in place of the kit.
+  const uuid = (e: { _id: string }) =>
+    `Compendium.pf2e.equipment-srd.Item.${e._id}`;
+  const backpack = entry("backpack", "backpack");
+  const rope = entry("rope", "equipment");
+  const torch = entry("torch", "equipment");
+  const kitPacks = (): Packs => ({
+    ...packs(),
+    "pf2e.equipment-srd": [
+      entry("greataxe", "weapon"),
+      backpack,
+      rope,
+      torch,
+      entry("adventurers-pack", "kit", {
+        items: {
+          a: {
+            uuid: uuid(backpack),
+            quantity: 1,
+            isContainer: true,
+            items: { b: { uuid: uuid(rope), quantity: 1 } },
+          },
+          c: { uuid: uuid(torch), quantity: 5 },
+        },
+      }),
+    ],
+  });
+  /** An Actor whose item creation turns a kit into what it holds. */
+  function kitCharacter(content: Packs): FakeActor {
+    const actor = character();
+    const create = actor.createEmbeddedDocuments.getMockImplementation() as (
+      type: string,
+      data: Array<Record<string, unknown>>,
+    ) => Promise<unknown>;
+    const held = (entries: unknown): Array<Record<string, unknown>> =>
+      Object.values(
+        (entries ?? {}) as Record<string, { uuid: string; items?: unknown }>,
+      ).flatMap((e) => [
+        structuredClone(
+          content["pf2e.equipment-srd"].find((x) => uuid(x) === e.uuid)!.source,
+        ),
+        ...held(e.items),
+      ]);
+    const expanding: (type: unknown, data: unknown) => unknown = (type, data) =>
+      create(
+        type as string,
+        (data as Array<Record<string, unknown>>).flatMap((s) =>
+          s.type === "kit" ? held((s.system as { items: unknown }).items) : [s],
+        ),
+      );
+    actor.createEmbeddedDocuments.mockImplementation(expanding);
+    return actor;
+  }
+  const withKit = (completionRevision: number) =>
+    request({
+      completionRevision,
+      equipment: [
+        { slug: "adventurers-pack", quantity: 1 },
+        { slug: "greataxe", quantity: 2 },
+      ],
+    });
+  const slugs = (actor: FakeActor) =>
+    actor.items.contents
+      .map((i) => String((i.system as { slug?: string }).slug))
+      .filter((s) => ["backpack", "rope", "torch", "greataxe"].includes(s))
+      .sort();
+
+  it("delivers a kit's contents once: a re-send at a new revision doubles nothing", async () => {
+    const content = kitPacks();
+    const actor = kitCharacter(content);
+    stubWorld([actor], { packs: content });
+    const first = await run(withKit(1));
+    expect(first.written.equipment).toBe(4);
+    expect(slugs(actor)).toEqual(["backpack", "greataxe", "rope", "torch"]);
+    const again = await run(withKit(2));
+    expect(again.written.equipment).toBe(0);
+    expect(again.warnings).toContain("item_present:adventurers-pack");
+    expect(again.completeness).toBe("full");
+    expect(slugs(actor)).toEqual(["backpack", "greataxe", "rope", "torch"]);
+  });
+
+  it("keeps a kit present after some of its items were used up or dropped", async () => {
+    const content = kitPacks();
+    const actor = kitCharacter(content);
+    stubWorld([actor], { packs: content });
+    await run(withKit(1));
+    actor.items.contents = actor.items.contents.filter(
+      (i) => (i.system as { slug?: string }).slug !== "torch",
+    );
+    const again = await run(withKit(2));
+    expect(again.written.equipment).toBe(0);
+    expect(slugs(actor)).toEqual(["backpack", "greataxe", "rope"]);
+  });
+
+  it("sees a kit through an item its container holds", async () => {
+    const content = kitPacks();
+    const actor = kitCharacter(content);
+    actor.items.contents.push(
+      item({
+        id: "rope000000000001",
+        type: "equipment",
+        system: rope.source.system,
+      }),
+    );
+    stubWorld([actor], { packs: content });
+    const result = await run(withKit(1));
+    expect(result.warnings).toContain("item_present:adventurers-pack");
+    expect(slugs(actor)).toEqual(["greataxe", "rope"]);
+  });
+});
+
+describe("pf2e.actor.complete.v1 on a draft nobody owns yet", () => {
+  /** The ownership the draft lane writes for a seat with no Foundry user. */
+  function unowned(): FakeActor {
+    const actor = character();
+    actor.ownership = { default: 0, [COMPANION_ID]: 2 };
+    return actor;
+  }
+
+  it("makes the seat's user the owner, in the one actor update, and completes", async () => {
+    const actor = unowned();
+    stubWorld([actor]);
+    const result = await run(request());
+    expect(result.completeness).toBe("full");
+    expect(actor.ownership).toEqual({
+      default: 0,
+      [COMPANION_ID]: 2,
+      [USER_ID]: 3,
+    });
+    expect(actor.updates).toHaveLength(2);
+    expect(actor.updates[0]).toMatchObject({ [`ownership.${USER_ID}`]: 3 });
+  });
+
+  it("gives ownership even when the build brings nothing else to the Actor update", async () => {
+    const actor = unowned();
+    stubWorld([actor]);
+    await run(request({ boosts: {}, skills: {} }));
+    expect(actor.updates[0]).toEqual({ [`ownership.${USER_ID}`]: 3 });
+  });
+
+  it("leaves the ownership alone when the user already owns the Actor", async () => {
+    const actor = character();
+    stubWorld([actor]);
+    await run(request());
+    for (const update of actor.updates)
+      expect(Object.keys(update).join()).not.toContain("ownership");
+  });
+
+  it.each([
+    ["another user holds the Actor", { other00000000001: 3 }, USER_ID],
+    ["another user was given any access", { other00000000001: 1 }, USER_ID],
+    ["a Gamemaster opened the default access", { default: 1 }, USER_ID],
+    ["the completing user is a Gamemaster", {}, GM_ID],
+    ["the completing user is the paired service user", {}, COMPANION_ID],
+    ["the completing user is not in the world", {}, "nobody0000000001"],
+  ])("still refuses when %s", async (_label, ownership, user) => {
+    const actor = unowned();
+    Object.assign(actor.ownership, ownership);
+    stubWorld([actor]);
+    await expect(run(request({ foundryUserId: user }))).rejects.toMatchObject({
+      code: "permission_denied",
+    });
+    nothingWritten(actor);
+  });
+
+  it("writes no ownership when a later check refuses the completion", async () => {
+    const actor = unowned();
+    stubWorld([actor]);
+    await expect(run(request({ level: 4 }))).rejects.toMatchObject({
+      code: "level_mismatch",
+    });
+    nothingWritten(actor);
+    expect(actor.ownership).toEqual({ default: 0, [COMPANION_ID]: 2 });
+  });
+});
