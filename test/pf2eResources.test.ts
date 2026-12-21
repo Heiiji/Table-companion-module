@@ -297,7 +297,11 @@ function request(
   } as Pf2eActorResourcesV1;
 }
 
-type Result = { warnings: string[]; created: Record<string, string> };
+type Result = {
+  warnings: string[];
+  created: Record<string, string>;
+  hp?: number;
+};
 
 async function run(actor: FakeCharacter, req: unknown) {
   stubWorld([actor]);
@@ -804,6 +808,69 @@ describe("pf2e.resources.v1 conditions", () => {
       }),
     );
     expect(next.hp()).toBe(78);
+  });
+
+  it("keeps the hit points pf2e takes after creating drained, in an update it does not await", async () => {
+    // source-derived (pf2e 8.7.0 ItemPF2e._onCreate): the LoseHitPoints loss
+    // of a CREATED condition goes out in an actor.update that lands after
+    // increaseCondition resolves, computed from the stored hit points, and
+    // before the lane's own update (one client, one socket).
+    const created = (hp: number) => {
+      const actor = fakeCharacter();
+      const a = actor.system.attributes as Record<string, number> & {
+        hp: { value: number; max: number };
+      };
+      a.hp = { ...a.hp, value: hp, max: 106 };
+      let inFlight: Record<string, unknown> | undefined;
+      const create = actor.increaseCondition.getMockImplementation()!;
+      actor.increaseCondition.mockImplementation(async (slug, options) => {
+        const made = await create(slug, options);
+        if (slug === "drained" && made) {
+          const loss = 7 * options.value;
+          (made as unknown as Record<string, unknown>).rules = [
+            { key: "FlatModifier", value: -loss },
+            {
+              key: "LoseHitPoints",
+              value: loss,
+              resolveValue: (v: unknown) => v,
+            },
+          ];
+          a.hp.max = 106 - loss;
+          inFlight = {
+            "system.attributes.hp.value": Math.max(a.hp.value - loss, 0),
+          };
+        }
+        return made;
+      });
+      const laneUpdate = actor.update.getMockImplementation()!;
+      actor.update.mockImplementation(async (changes) => {
+        if (inFlight)
+          applyUpdate(actor as unknown as Record<string, unknown>, inFlight);
+        inFlight = undefined;
+        return laneUpdate(changes);
+      });
+      return { actor, hp: () => a.hp.value };
+    };
+    const same = created(85);
+    const r1 = await run(
+      same.actor,
+      request({ hp: 85, conditions: { drained: 1 }, effects: [] }),
+    );
+    expect(same.hp()).toBe(78);
+    expect(r1.hp).toBe(78);
+    const hurt = created(85);
+    await run(hurt.actor, request({ hp: 80, conditions: { drained: 1 } }));
+    expect(hurt.hp()).toBe(73);
+    const untouched = created(85);
+    const r3 = await run(
+      untouched.actor,
+      request({ heroPoints: 2, conditions: { drained: 1 }, effects: [] }),
+    );
+    expect(untouched.hp()).toBe(78);
+    expect(r3.hp).toBe(78);
+    const full = created(100);
+    await run(full.actor, request({ hp: 106, conditions: { drained: 2 } }));
+    expect(full.hp()).toBe(92);
   });
 
   it("a retry after a failed condition write finishes the write", async () => {

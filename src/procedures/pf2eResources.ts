@@ -675,12 +675,38 @@ function currentValue(actor: ActorLike, field: string): unknown {
   return path === undefined ? undefined : valueAt(actor.system, path);
 }
 
-/** Condition writes, by item id on free condition items only. */
+/** The hit points a condition's `LoseHitPoints` rules take on its creation.
+ * source-derived (pf2e 8.7.0 `ItemPF2e._onCreate`): pf2e sends that loss in an
+ * `actor.update` it does not await, computed from the hit points stored at the
+ * creation, so it lands after `increaseCondition` resolves. */
+function creationLoss(item: ActorItemLike): number {
+  const rules = valueAt(item, "rules");
+  if (!Array.isArray(rules)) return 0;
+  let loss = 0;
+  for (const rule of rules as Dict[]) {
+    if (rule?.key !== "LoseHitPoints" || rule.ignored === true) continue;
+    const resolve = rule.resolveValue;
+    try {
+      const value =
+        typeof resolve === "function"
+          ? (resolve as (v: unknown) => unknown).call(rule, rule.value)
+          : rule.value;
+      loss += Math.trunc(Math.abs(Number(value) || 0));
+    } catch {
+      // A rule pf2e cannot resolve takes nothing either.
+    }
+  }
+  return loss;
+}
+
+/** Condition writes, by item id on free condition items only. `pending`
+ * gathers the hit points pf2e is still taking for the conditions created. */
 function conditionWrites(
   actor: ActorLike,
   wanted: Record<string, number>,
   refusedBefore: ReadonlySet<string>,
   warnings: string[],
+  pending: { hpLoss: number },
 ): Write[] {
   const writes: Write[] = [];
   // Read again at each write: an earlier write of the same request (doomed
@@ -721,10 +747,11 @@ function conditionWrites(
         const now = capped(slug, value);
         if (now === 0) return;
         await actor.increaseCondition!(slug, { value: now });
+        const made = conditionsOf(actor, slug);
         // pf2e drops a condition the actor is immune to or unaffected by,
         // without an error (source-derived, pf2e 8.6.1).
-        if (conditionsOf(actor, slug).length === 0)
-          warnings.push(`condition_refused:${slug}`);
+        if (made.length === 0) warnings.push(`condition_refused:${slug}`);
+        for (const item of made) pending.hpLoss += creationLoss(item);
       });
       continue;
     }
@@ -1156,35 +1183,39 @@ async function addSources(
 
 /** pf2e moves the current hit points itself on some condition writes
  * (source-derived, pf2e 8.7.0: drained's `LoseHitPoints` rule lowers them by
- * level × value on create and on a raise). When the writes moved them, the
- * request's hit points get the same move (the app's own damage or healing is
- * kept, pf2e's loss too), clamped to the new maximum; and a request carrying
- * `effects` (an app that reads it) gets the hit points that result. */
+ * level × value, at once on a raise, in an update still in flight on a
+ * creation — `pendingLoss`). When the writes moved them, the request's hit
+ * points get the same move (the app's own damage or healing is kept, pf2e's
+ * loss too), clamped to the new maximum, and the counters update states the
+ * result: it lands after pf2e's own update. A request carrying `effects` (an
+ * app that reads it) gets the hit points that result. */
 function settleHitPoints(
   actor: ActorLike,
   req: Pf2eActorResourcesV1,
   patch: Dict,
   hpBefore: number | undefined,
+  pendingLoss: number,
   warnings: string[],
   result: Pf2eResourcesResultV1,
 ): void {
   const path = `system.${COUNTER_PATHS.hp}`;
-  const hpAfter = finiteAt(actor.system, COUNTER_PATHS.hp);
-  if (hpBefore === undefined || hpAfter === undefined || hpAfter === hpBefore)
-    return;
+  const hpNow = finiteAt(actor.system, COUNTER_PATHS.hp);
+  if (hpBefore === undefined || hpNow === undefined) return;
+  const hpAfter = Math.max(hpNow - pendingLoss, 0);
+  if (hpAfter === hpBefore && pendingLoss === 0) return;
   let final = hpAfter;
   if (req.hp !== undefined) {
     const at = warnings.indexOf("resource_clamped:hp");
     if (at >= 0) warnings.splice(at, 1);
-    delete patch[path];
     final = clampedHp(
       actor,
       Math.max(req.hp + (hpAfter - hpBefore), 0),
       warnings,
     );
-    if (final !== hpAfter) patch[path] = final;
   }
-  if (req.effects !== undefined) result.hp = final;
+  delete patch[path];
+  if (final !== hpNow || pendingLoss > 0) patch[path] = final;
+  if (req.effects !== undefined && final !== hpBefore) result.hp = final;
 }
 
 function storedCreated(flag: Dict): Record<string, string> {
@@ -1285,11 +1316,12 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
     `system.${COUNTER_PATHS.hp}` in patch
       ? patch[`system.${COUNTER_PATHS.hp}`]
       : hpBefore;
+  const pending = { hpLoss: 0 };
   // The contract's order: conditions, effects, items, purse, spells, then the
   // adds and custom adds in one create, then the one counters update.
   const writes = [
     ...(req.conditions
-      ? conditionWrites(actor, req.conditions, refusedBefore, warnings)
+      ? conditionWrites(actor, req.conditions, refusedBefore, warnings, pending)
       : []),
     ...(req.effects
       ? await effectWrites(
@@ -1348,7 +1380,15 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
       else warnings.push(`item_refused:${label}`);
     }
   }
-  settleHitPoints(actor, req, patch, hpBefore, warnings, result);
+  settleHitPoints(
+    actor,
+    req,
+    patch,
+    hpBefore,
+    pending.hpLoss,
+    warnings,
+    result,
+  );
   await actor.update({
     ...patch,
     [`flags.${MODULE_ID}.${FLAG_KEYS.pf2eResources}`]: {
