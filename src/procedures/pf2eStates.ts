@@ -364,6 +364,9 @@ export async function effectWrites(
 
 const MAX_READ_EFFECTS = 64;
 const MAX_READ_PERSISTENT = 20;
+const MAX_READ_CONDITIONS = 64;
+const MAX_CONDITION_VALUE = 99;
+const CONDITION_SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const MAX_LABEL = 120;
 const MAX_IMG = 512;
 const MAX_INT = 999_999_999;
@@ -432,6 +435,10 @@ export interface Pf2eStatesV1 {
   automation: Pf2eAutomationV1;
   /** The modules among `AUTOMATIONS` that are active in the world. */
   automationModules: string[];
+  /** The Actor's active conditions when this read was taken, by pf2e slug
+   * (an unvalued condition reads 1; persistent damage is `persistent`): the
+   * very set the totals of the same reply already count. */
+  conditions: Record<string, number>;
 }
 
 const CONTROL_ALL = /[\u0000-\u001f\u007f-\u009f]/g;
@@ -545,6 +552,26 @@ export async function readStates(actor: ActorLike): Promise<Pf2eStatesV1> {
       active: valueAt(item, "active") !== false,
     });
   }
+  const conditions: Record<string, number> = {};
+  for (const item of items) {
+    if (item.type !== "condition" || valueAt(item, "active") === false)
+      continue;
+    const slug = valueAt(item.system, "slug");
+    if (
+      typeof slug !== "string" ||
+      slug.length > MAX_WORD ||
+      !CONDITION_SLUG.test(slug) ||
+      slug === "persistent-damage"
+    )
+      continue;
+    const raw = valueAt(item.system, "value.value");
+    const value =
+      Number.isSafeInteger(raw) && (raw as number) >= 1
+        ? Math.min(raw as number, MAX_CONDITION_VALUE)
+        : 1;
+    conditions[slug] = Math.max(conditions[slug] ?? 0, value);
+  }
+  bounded(Object.keys(conditions), MAX_READ_CONDITIONS, "conditions");
   const actorId = docId(actor);
   const encounter = contentsOf(gameCombats()).some(
     (combat) =>
@@ -572,5 +599,6 @@ export async function readStates(actor: ActorLike): Promise<Pf2eStatesV1> {
     encounter,
     automation,
     automationModules,
+    conditions,
   };
 }

@@ -820,6 +820,32 @@ describe("pf2e states: the read (pf2e.statistics.v1 states)", () => {
     expect(live.automationModules).toEqual(["xdy-pf2e-workbench"]);
   });
 
+  it("reads the conditions the reply's totals already count", async () => {
+    const actor = fakeCharacter();
+    const frightened = item(conditionSource("frightened", 2));
+    const lower = item(conditionSource("frightened", 1));
+    lower.active = false;
+    const offGuard = item(conditionSource("off-guard", null));
+    const burn = item({
+      type: "condition",
+      name: "Persistent Damage",
+      system: {
+        slug: "persistent-damage",
+        persistent: { formula: "2d6", damageType: "fire", dc: 15 },
+      },
+    });
+    const odd = item(conditionSource("Not A Slug", 1));
+    actor.items.contents.push(frightened, lower, offGuard, burn, odd);
+    stubWorld([actor]);
+    expect((await readStates(actor as never)).conditions).toEqual({
+      frightened: 2,
+      "off-guard": 1,
+    });
+    stubWorld([statisticsActor(fakeCharacter())]);
+    const reply = await call({ states: true });
+    expect((reply.states as { conditions: unknown }).conditions).toEqual({});
+  });
+
   it("refuses rather than truncates too many effects", async () => {
     const actor = fakeCharacter();
     for (let i = 0; i < 65; i++)

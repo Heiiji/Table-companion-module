@@ -9,7 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Added
 
 - A custom state the companion app puts on a Pathfinder 2e character now appears in Foundry as an effect on the character, with its value as the effect's counter, its icon on the token, and a modifier for each bonus or penalty pf2e can express. The effect keeps an id derived from the state, so reading the character back never adds a second copy, and removing the state removes the effect. The module only ever changes or removes effects it made on the linked character. The `pf2eStatesV1` capability tells the apps this build accepts them.
-- The Pathfinder 2e statistics read can also return, on request, the character's effects (with their counter and remaining duration), its persistent damage, whether an encounter is running with the character in it, and whether PF2e Workbench lowers Frightened or Stunned, or applies persistent damage, at each turn.
+- The Pathfinder 2e statistics read can also return, on request, the character's effects (with their counter and remaining duration), its persistent damage, whether an encounter is running with the character in it, and whether PF2e Workbench lowers Frightened or Stunned, or applies persistent damage, at each turn. It also returns the conditions the character held when the numbers were read, so the app knows exactly which conditions those numbers already count.
 
 ### Fixed
 
