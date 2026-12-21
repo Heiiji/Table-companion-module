@@ -835,9 +835,28 @@ describe("pf2e states: the read (pf2e.statistics.v1 states)", () => {
       },
     });
     const odd = item(conditionSource("Not A Slug", 1));
-    actor.items.contents.push(frightened, lower, offGuard, burn, odd);
+    const dying = item(conditionSource("dying", 1));
+    const granted = item({
+      ...conditionSource("unconscious", null),
+      flags: { pf2e: { grantedBy: { id: "dying", onDelete: "cascade" } } },
+    });
+    const child = item(conditionSource("blinded", null));
+    (child.system as { references?: unknown }).references = {
+      parent: { id: "unconscious", type: "condition" },
+    };
+    actor.items.contents.push(
+      frightened,
+      lower,
+      offGuard,
+      burn,
+      odd,
+      dying,
+      granted,
+      child,
+    );
     stubWorld([actor]);
     expect((await readStates(actor as never)).conditions).toEqual({
+      dying: 1,
       frightened: 2,
       "off-guard": 1,
     });

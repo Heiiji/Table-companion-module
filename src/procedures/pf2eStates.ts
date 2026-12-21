@@ -556,6 +556,14 @@ export async function readStates(actor: ActorLike): Promise<Pf2eStatesV1> {
   for (const item of items) {
     if (item.type !== "condition" || valueAt(item, "active") === false)
       continue;
+    // A condition another Item grants (Unconscious under Dying, Off-Guard under
+    // Grabbed) is part of its parent: a reader that holds the parent only must
+    // not see it as a condition of its own.
+    if (
+      valueAt(item, "flags.pf2e.grantedBy") != null ||
+      valueAt(item.system, "references.parent") != null
+    )
+      continue;
     const slug = valueAt(item.system, "slug");
     if (
       typeof slug !== "string" ||
