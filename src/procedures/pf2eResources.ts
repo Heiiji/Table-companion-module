@@ -668,12 +668,25 @@ function conditionWrites(
   warnings: string[],
 ): Write[] {
   const writes: Write[] = [];
+  // Read again at each write: an earlier write of the same request (doomed
+  // before dying) moves the prepared max.
+  const capped = (slug: string, value: number, shift = 0) => {
+    if (!CAPPED.has(slug)) return value;
+    const max = finiteAt(actor.system, `attributes.${slug}.max`);
+    return max === undefined
+      ? value
+      : Math.min(value, Math.max(max + shift, 0));
+  };
+  // source-derived (pf2e 8.7.0 CreaturePF2e.prepareDerivedData): dying's max
+  // is lowered by the doomed value, so the request's doomed decides whether
+  // its dying will be written.
+  const doomedNow = finiteAt(actor.system, "attributes.doomed.value") ?? 0;
+  const dyingShift =
+    wanted.doomed === undefined
+      ? 0
+      : doomedNow - capped("doomed", wanted.doomed);
   for (const slug of Object.keys(wanted).sort()) {
-    let value = wanted[slug];
-    if (CAPPED.has(slug)) {
-      const max = finiteAt(actor.system, `attributes.${slug}.max`);
-      if (max !== undefined) value = Math.min(value, Math.max(max, 0));
-    }
+    const value = capped(slug, wanted[slug], slug === "dying" ? dyingShift : 0);
     const held = conditionsOf(actor, slug);
     const free = held.filter(isFree);
     if (free.length === 0) {
@@ -690,7 +703,9 @@ function conditionWrites(
         continue;
       }
       writes.push(async () => {
-        await actor.increaseCondition!(slug, { value });
+        const now = capped(slug, value);
+        if (now === 0) return;
+        await actor.increaseCondition!(slug, { value: now });
         // pf2e drops a condition the actor is immune to or unaffected by,
         // without an error (source-derived, pf2e 8.6.1).
         if (conditionsOf(actor, slug).length === 0)
@@ -710,10 +725,12 @@ function conditionWrites(
     // A condition without a value (prone…) is present or absent only.
     if (typeof current === "number" && current !== value)
       writes.push(async () => {
+        const now = capped(slug, value);
+        if (now === valueAt(target.system, "value.value")) return;
         await pf2eConditionManager()!.updateConditionValue!(
           docId(target),
           actor,
-          value,
+          now,
         );
       });
   }

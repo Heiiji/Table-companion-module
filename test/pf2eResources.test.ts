@@ -685,6 +685,53 @@ describe("pf2e.resources.v1 conditions", () => {
     });
   });
 
+  it("caps dying at the max the same request's doomed leaves", async () => {
+    // pf2e lowers dying's prepared max by the doomed value.
+    const attrs = () =>
+      actor.system.attributes as Record<string, { value: number; max: number }>;
+    const doomedTo = (value: number) => {
+      attrs().doomed.value = value;
+      attrs().dying.max = 4 - value;
+    };
+    const actor = fakeCharacter();
+    const create = actor.increaseCondition.getMockImplementation()!;
+    actor.increaseCondition.mockImplementation(async (slug, options) => {
+      const made = await create(slug, options);
+      if (slug === "doomed") doomedTo(options.value);
+      return made;
+    });
+    await run(actor, request({ conditions: { doomed: 2, dying: 3 } }));
+    expect(held(actor)).toEqual(["doomed:2", "dying:2"]);
+
+    // Doomed raised while dying is held: dying follows its new max.
+    const dying = condition("dying", 3);
+    const doomed = condition("doomed", 1);
+    const holder = fakeCharacter([dying, doomed]);
+    const hattrs = holder.system.attributes as Record<
+      string,
+      { value: number; max: number }
+    >;
+    hattrs.doomed.value = 1;
+    hattrs.dying.max = 3;
+    conditionManager.updateConditionValue.mockImplementation(
+      async (itemId, a, value) => {
+        await updateConditionValue(itemId, a, value);
+        if (itemId === doomed._id) {
+          hattrs.doomed.value = value;
+          hattrs.dying.max = 4 - value;
+        }
+      },
+    );
+    await run(
+      holder,
+      request({ sequence: 4, conditions: { doomed: 3, dying: 3 } }),
+    );
+    expect(held(holder)).toEqual(["doomed:3", "dying:1"]);
+    conditionManager.updateConditionValue.mockImplementation(
+      updateConditionValue,
+    );
+  });
+
   it("a retry after a failed condition write finishes the write", async () => {
     const actor = fakeCharacter();
     const impl = actor.increaseCondition.getMockImplementation()!;

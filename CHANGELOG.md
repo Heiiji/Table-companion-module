@@ -4,6 +4,12 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Writing Doomed and Dying in the same request from the companion app now caps Dying at the maximum the new Doomed value leaves.
+
 ## [0.34.6] - 2026-12-11
 
 ### Fixed
