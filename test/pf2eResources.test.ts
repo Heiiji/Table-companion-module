@@ -732,6 +732,80 @@ describe("pf2e.resources.v1 conditions", () => {
     );
   });
 
+  it("keeps the hit points pf2e removes for drained, under the app's own change", async () => {
+    // pf2e's drained: LoseHitPoints (level x value) and a lower max.
+    const LEVEL = 7;
+    const drainedActor = (hp: number) => {
+      const actor = fakeCharacter();
+      const a = actor.system.attributes as Record<string, number> & {
+        hp: { value: number; max: number };
+      };
+      a.hp = { ...a.hp, value: hp, max: 106 };
+      const create = actor.increaseCondition.getMockImplementation()!;
+      actor.increaseCondition.mockImplementation(async (slug, options) => {
+        const made = await create(slug, options);
+        if (slug === "drained") {
+          a.hp.value = Math.max(a.hp.value - LEVEL * options.value, 0);
+          a.hp.max = 106 - LEVEL * options.value;
+        }
+        return made;
+      });
+      return { actor, hp: () => a.hp.value };
+    };
+    const same = drainedActor(85);
+    await run(same.actor, request({ hp: 85, conditions: { drained: 1 } }));
+    expect(same.hp()).toBe(78);
+    expect(same.actor.updates[0]).not.toHaveProperty(
+      "system.attributes.hp.value",
+    );
+    const hurt = drainedActor(85);
+    await run(hurt.actor, request({ hp: 80, conditions: { drained: 1 } }));
+    expect(hurt.hp()).toBe(73);
+    const full = drainedActor(100);
+    const result = await run(
+      full.actor,
+      request({ hp: 106, conditions: { drained: 2 } }),
+    );
+    expect(full.hp()).toBe(92);
+    expect(result.warnings).toEqual([]);
+
+    // The next write, based on the hit points from before drained, is a
+    // conflict: never a silent undo of pf2e's loss.
+    const next = drainedActor(85);
+    await run(
+      next.actor,
+      request({
+        sequence: 3,
+        hp: 85,
+        conditions: { drained: 1 },
+        base: { hp: 85 },
+      }),
+    );
+    await rejects(
+      run(
+        next.actor,
+        request({
+          sequence: 4,
+          hp: 85,
+          conditions: { drained: 1 },
+          base: { hp: 85 },
+        }),
+      ),
+      "base_conflict",
+    );
+    expect(next.hp()).toBe(78);
+    await run(
+      next.actor,
+      request({
+        sequence: 5,
+        hp: 78,
+        conditions: { drained: 1 },
+        base: { hp: 78 },
+      }),
+    );
+    expect(next.hp()).toBe(78);
+  });
+
   it("a retry after a failed condition write finishes the write", async () => {
     const actor = fakeCharacter();
     const impl = actor.increaseCondition.getMockImplementation()!;

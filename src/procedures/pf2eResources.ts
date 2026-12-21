@@ -544,6 +544,18 @@ function isFree(item: ActorItemLike): boolean {
   return valueAt(item.system, "references.parent") == null;
 }
 
+/** source-derived (pf2e 8.6.1) CreaturePF2e._preUpdate clamps hp.value to
+ * max(hp.max − unrecoverable, 0); pre-clamped here so the warning is seen. */
+function clampedHp(actor: ActorLike, hp: number, warnings: string[]): number {
+  const max = finiteAt(actor.system, "attributes.hp.max");
+  if (max === undefined) return hp;
+  const lost = finiteAt(actor.system, "attributes.hp.unrecoverable") ?? 0;
+  const ceiling = Math.max(Math.floor(max - lost), 0);
+  if (hp <= ceiling) return hp;
+  warnings.push("resource_clamped:hp");
+  return ceiling;
+}
+
 /** The `actor.update` keys whose value differs from the prepared Actor. */
 function counterPatch(
   actor: ActorLike,
@@ -554,21 +566,8 @@ function counterPatch(
   const set = (path: string, value: number) => {
     if (valueAt(actor.system, path) !== value) patch[`system.${path}`] = value;
   };
-  // source-derived (pf2e 8.6.1) CreaturePF2e._preUpdate clamps hp.value to
-  // max(hp.max − unrecoverable, 0); pre-clamped here so the warning is seen.
-  if (req.hp !== undefined) {
-    let hp = req.hp;
-    const max = finiteAt(actor.system, "attributes.hp.max");
-    if (max !== undefined) {
-      const lost = finiteAt(actor.system, "attributes.hp.unrecoverable") ?? 0;
-      const ceiling = Math.max(Math.floor(max - lost), 0);
-      if (hp > ceiling) {
-        hp = ceiling;
-        warnings.push("resource_clamped:hp");
-      }
-    }
-    set("attributes.hp.value", hp);
-  }
+  if (req.hp !== undefined)
+    set("attributes.hp.value", clampedHp(actor, req.hp, warnings));
   // An absolute value; pf2e clamps it to 0-999 itself.
   if (req.hpTemp !== undefined) set("attributes.hp.temp", req.hpTemp);
   // source-derived (pf2e 8.6.1): the prepared max is 3, or 0 for a mythic
@@ -1139,6 +1138,35 @@ async function addSources(
   return out;
 }
 
+/** pf2e moves the current hit points itself on some condition writes
+ * (source-derived, pf2e 8.7.0: drained's `LoseHitPoints` rule lowers them by
+ * level × value on create and on a raise). When the writes moved them, the
+ * request's hit points get the same move (the app's own damage or healing is
+ * kept, pf2e's loss too), clamped to the new maximum. */
+function settleHitPoints(
+  actor: ActorLike,
+  req: Pf2eActorResourcesV1,
+  patch: Dict,
+  hpBefore: number | undefined,
+  warnings: string[],
+): number | undefined {
+  const path = `system.${COUNTER_PATHS.hp}`;
+  const hpAfter = finiteAt(actor.system, COUNTER_PATHS.hp);
+  if (hpBefore === undefined || hpAfter === undefined || hpAfter === hpBefore)
+    return undefined;
+  if (req.hp === undefined) return hpAfter;
+  const at = warnings.indexOf("resource_clamped:hp");
+  if (at >= 0) warnings.splice(at, 1);
+  delete patch[path];
+  const final = clampedHp(
+    actor,
+    Math.max(req.hp + (hpAfter - hpBefore), 0),
+    warnings,
+  );
+  if (final !== hpAfter) patch[path] = final;
+  return final;
+}
+
 function storedCreated(flag: Dict): Record<string, string> {
   const c = flag.created;
   if (typeof c !== "object" || c === null || Array.isArray(c)) return {};
@@ -1225,6 +1253,13 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
   const warnings: string[] = [];
   const created: Record<string, string> = {};
   const patch = counterPatch(actor, req, warnings);
+  // The hit points the counters update would leave without the pf2e side
+  // effects of this request's own condition writes.
+  const hpBefore = finiteAt(actor.system, COUNTER_PATHS.hp);
+  const hpIntended =
+    `system.${COUNTER_PATHS.hp}` in patch
+      ? patch[`system.${COUNTER_PATHS.hp}`]
+      : hpBefore;
   // The contract's order: conditions, items, purse, spells, then the adds and
   // custom adds in one create, then the one counters update.
   const writes = [
@@ -1280,6 +1315,7 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
       else warnings.push(`item_refused:${label}`);
     }
   }
+  settleHitPoints(actor, req, patch, hpBefore, warnings);
   await actor.update({
     ...patch,
     [`flags.${MODULE_ID}.${FLAG_KEYS.pf2eResources}`]: {
@@ -1287,7 +1323,11 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
       contentDigest,
       // What Foundry holds once this update lands, for the next base compare:
       // the item and condition writes are done, the counters ride this update.
+      // Hit points record what the lane itself set, without a pf2e side effect
+      // of its condition writes: a request based on the hit points before that
+      // side effect is a conflict, never a silent undo of it.
       written: writtenFields(req, (field) => {
+        if (field === "hp") return hpIntended;
         const path = COUNTER_PATHS[field];
         return path !== undefined && `system.${path}` in patch
           ? patch[`system.${path}`]

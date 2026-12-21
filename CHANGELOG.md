@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Writing Drained, or raising it, from the companion app no longer undoes the Hit Points pf2e removes for it: the app's own Hit Point change is applied on top of that loss, and a later write based on the Hit Points from before it is refused as a conflict instead of restoring them.
 - Writing Doomed and Dying in the same request from the companion app now caps Dying at the maximum the new Doomed value leaves.
 
 ## [0.34.6] - 2026-12-11
