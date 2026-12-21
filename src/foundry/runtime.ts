@@ -63,7 +63,11 @@ export interface ActorLike {
   ): boolean;
   update(changes: Dict): Promise<unknown>;
   prepareData?(): void;
-  createEmbeddedDocuments?(type: "Item", data: Dict[]): Promise<unknown>;
+  createEmbeddedDocuments?(
+    type: "Item",
+    data: Dict[],
+    options?: Dict,
+  ): Promise<unknown>;
   deleteEmbeddedDocuments?(type: "Item", ids: string[]): Promise<unknown>;
   /** Each entry carries its Item's `_id`. */
   updateEmbeddedDocuments?(type: "Item", data: Dict[]): Promise<unknown>;

@@ -10,6 +10,11 @@ import {
 } from "../foundry/runtime.js";
 import { PackLookup, hasUnresolvedChoice } from "./pf2ePacks.js";
 import {
+  effectWrites,
+  parseCustomStates,
+  type Pf2eCustomStateV1,
+} from "./pf2eStates.js";
+import {
   FLAG_KEYS,
   PF2E_RESOURCES_REQUIREMENT,
   LIVE_HEADER_KEYS,
@@ -50,7 +55,9 @@ import {
  * quantity of the inventory items the app mirrors, and catalog items the app
  * added; with the `pf2eSheetWritesV1` token also the purse (`coins`), items
  * born in the app without a compendium slug (`customAdds`) and the spell slots,
- * focus points and innate uses (`spellcasting`). A FULL snapshot of what the app holds, not a list of operations: a
+ * focus points and innate uses (`spellcasting`); with the `pf2eStatesV1`
+ * token also the character's custom states (`effects`, each mirrored as a
+ * pf2e `effect` Item, see `pf2eStates.ts`). A FULL snapshot of what the app holds, not a list of operations: a
  * re-send converges by sequence and digest, and a newer snapshot supersedes an
  * older one.
  *
@@ -233,6 +240,8 @@ export interface Pf2eActorResourcesV1 extends LiveHeaderV1<ActorType> {
   /** Items without a slug, idempotent by `key`, never in `base`. */
   customAdds?: Pf2eResourcesCustomAddV1[];
   spellcasting?: Pf2eSpellcastingV1;
+  /** Every custom state the app holds for the character (never in `base`). */
+  effects?: Pf2eCustomStateV1[];
   /** The values the app last saw in Foundry, same keys and bounds as the
    * counters above (never `adds` / `customAdds`): the compare-and-set guard
    * of every value both name. */
@@ -255,6 +264,10 @@ type Pf2eCountersV1 = Pick<Pf2eActorResourcesV1, (typeof COUNTER_KEYS)[number]>;
 export interface Pf2eResourcesResultV1 extends StoredResultV1 {
   /** The Foundry Item id of every `adds` and `customAdds` key on the Actor. */
   created: Record<string, string>;
+  /** Foundry's hit points once the write landed, present only when the
+   * request carries `effects` and a condition or effect write moved them
+   * (pf2e's drained lowers the current hit points by itself). */
+  hp?: number;
 }
 
 function map(
@@ -446,6 +459,7 @@ export function validatePf2eActorResourcesV1(
     "coins",
     "customAdds",
     "spellcasting",
+    "effects",
     "base",
   ]);
   if (!(ACTOR_TYPES as readonly unknown[]).includes(p.actorType))
@@ -502,7 +516,9 @@ export function validatePf2eActorResourcesV1(
       return add;
     });
   }
+  if (p.effects !== undefined) req.effects = parseCustomStates(p.effects);
   if (
+    req.effects === undefined &&
     req.hp === undefined &&
     req.hpTemp === undefined &&
     req.heroPoints === undefined &&
@@ -1142,29 +1158,33 @@ async function addSources(
  * (source-derived, pf2e 8.7.0: drained's `LoseHitPoints` rule lowers them by
  * level × value on create and on a raise). When the writes moved them, the
  * request's hit points get the same move (the app's own damage or healing is
- * kept, pf2e's loss too), clamped to the new maximum. */
+ * kept, pf2e's loss too), clamped to the new maximum; and a request carrying
+ * `effects` (an app that reads it) gets the hit points that result. */
 function settleHitPoints(
   actor: ActorLike,
   req: Pf2eActorResourcesV1,
   patch: Dict,
   hpBefore: number | undefined,
   warnings: string[],
-): number | undefined {
+  result: Pf2eResourcesResultV1,
+): void {
   const path = `system.${COUNTER_PATHS.hp}`;
   const hpAfter = finiteAt(actor.system, COUNTER_PATHS.hp);
   if (hpBefore === undefined || hpAfter === undefined || hpAfter === hpBefore)
-    return undefined;
-  if (req.hp === undefined) return hpAfter;
-  const at = warnings.indexOf("resource_clamped:hp");
-  if (at >= 0) warnings.splice(at, 1);
-  delete patch[path];
-  const final = clampedHp(
-    actor,
-    Math.max(req.hp + (hpAfter - hpBefore), 0),
-    warnings,
-  );
-  if (final !== hpAfter) patch[path] = final;
-  return final;
+    return;
+  let final = hpAfter;
+  if (req.hp !== undefined) {
+    const at = warnings.indexOf("resource_clamped:hp");
+    if (at >= 0) warnings.splice(at, 1);
+    delete patch[path];
+    final = clampedHp(
+      actor,
+      Math.max(req.hp + (hpAfter - hpBefore), 0),
+      warnings,
+    );
+    if (final !== hpAfter) patch[path] = final;
+  }
+  if (req.effects !== undefined) result.hp = final;
 }
 
 function storedCreated(flag: Dict): Record<string, string> {
@@ -1227,6 +1247,9 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
     return {
       ...previous,
       created: storedCreated(stored!.flag),
+      ...(Number.isSafeInteger(stored!.flag.hp)
+        ? { hp: stored!.flag.hp as number }
+        : {}),
       warnings: [...previous.warnings],
     };
 
@@ -1236,13 +1259,15 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
     base: undefined,
   });
   const sameContent = stored?.flag.contentDigest === contentDigest;
-  const refusedBefore = new Set(
-    sameContent
-      ? previous!.warnings
-          .filter((w) => w.startsWith("condition_refused:"))
-          .map((w) => w.slice("condition_refused:".length))
-      : [],
-  );
+  const refusedOf = (stem: string) =>
+    new Set(
+      sameContent
+        ? previous!.warnings
+            .filter((w) => w.startsWith(stem))
+            .map((w) => w.slice(stem.length))
+        : [],
+    );
+  const refusedBefore = refusedOf("condition_refused:");
 
   assertBase(
     req,
@@ -1254,17 +1279,25 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
   const created: Record<string, string> = {};
   const patch = counterPatch(actor, req, warnings);
   // The hit points the counters update would leave without the pf2e side
-  // effects of this request's own condition writes.
+  // effects of this request's own condition and effect writes.
   const hpBefore = finiteAt(actor.system, COUNTER_PATHS.hp);
   const hpIntended =
     `system.${COUNTER_PATHS.hp}` in patch
       ? patch[`system.${COUNTER_PATHS.hp}`]
       : hpBefore;
-  // The contract's order: conditions, items, purse, spells, then the adds and
-  // custom adds in one create, then the one counters update.
+  // The contract's order: conditions, effects, items, purse, spells, then the
+  // adds and custom adds in one create, then the one counters update.
   const writes = [
     ...(req.conditions
       ? conditionWrites(actor, req.conditions, refusedBefore, warnings)
+      : []),
+    ...(req.effects
+      ? await effectWrites(
+          actor,
+          req.effects,
+          refusedOf("effect_refused:"),
+          warnings,
+        )
       : []),
     ...itemWrites(actor, req.items ?? {}, req.itemUses ?? {}, warnings),
     ...(req.coins ? coinWrites(actor, req.coins, warnings) : []),
@@ -1315,7 +1348,7 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
       else warnings.push(`item_refused:${label}`);
     }
   }
-  settleHitPoints(actor, req, patch, hpBefore, warnings);
+  settleHitPoints(actor, req, patch, hpBefore, warnings, result);
   await actor.update({
     ...patch,
     [`flags.${MODULE_ID}.${FLAG_KEYS.pf2eResources}`]: {

@@ -25,6 +25,7 @@ import {
   CAP_WRITE_BASE,
   CAP_DND5E_RULES_MODERN,
   CAP_PF2E_NPC_WRITES,
+  CAP_PF2E_STATES,
   CAP_PF2E_DRAFT_PROMPT_SAFE,
   CAP_PF2E_SHEET_WRITES,
   CAP_RESPONSE_SIG,
@@ -1312,6 +1313,13 @@ describe("Channel response signing", () => {
     expect(live).toContain(CAP_PF2E_NPC_WRITES);
     expect(old).toContain(CAP_PF2E_NPC_WRITES);
     expect(capsOn("dnd5e", [pc(apis)])).not.toContain(CAP_PF2E_NPC_WRITES);
+    // The states token needs the resources AND the statistics lanes: a
+    // character without prepared statistics withholds the read.
+    expect(capsOn("pf2e", [])).toContain("pf2e.statistics.v1");
+    expect(capsOn("pf2e", [])).toContain(CAP_PF2E_STATES);
+    expect(live).not.toContain("pf2e.statistics.v1");
+    expect(live).not.toContain(CAP_PF2E_STATES);
+    expect(capsOn("dnd5e", [pc(apis)])).not.toContain(CAP_PF2E_STATES);
   });
 
   it("advertises the prompt-safe draft token with the signed draft lane only", async () => {

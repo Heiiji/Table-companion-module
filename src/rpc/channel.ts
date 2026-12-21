@@ -15,6 +15,7 @@ import {
   CAP_DND5E_RULES_MODERN,
   CAP_PF2E_DRAFT_PROMPT_SAFE,
   CAP_PF2E_NPC_WRITES,
+  CAP_PF2E_STATES,
   CAP_PF2E_SHEET_WRITES,
   CAP_RESPONSE_SIG,
   CHANNEL,
@@ -297,6 +298,12 @@ export class Channel {
     // The npc actor type rides the same lane on its own runtime gate: an npc
     // uses the character APIs, never the currency ones.
     if (caps.includes("pf2e.resources.v1")) caps.push(CAP_PF2E_NPC_WRITES);
+    // Custom states ride the resources lane, their read the statistics one.
+    if (
+      caps.includes("pf2e.resources.v1") &&
+      caps.includes("pf2e.statistics.v1")
+    )
+      caps.push(CAP_PF2E_STATES);
     if (caps.includes("pf2e.card.v1")) caps.push(CONSUMABLE_USE_CAPABILITY);
     // The prompt-safe draft rides the draft lane.
     if (caps.includes("pf2e.actor.upsert.v1"))

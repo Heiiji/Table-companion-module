@@ -202,6 +202,15 @@ export const CAP_PF2E_NPC_WRITES = "pf2eNpcWritesV1";
  * NOT a procedure name — it has no handler. */
 export const CAP_PF2E_DRAFT_PROMPT_SAFE = "pf2eDraftPromptSafeV1";
 
+/** Capability token advertised when both `pf2e.resources.v1` and
+ * `pf2e.statistics.v1` are: this build accepts the optional `effects` group
+ * (the character's custom states, mirrored as pf2e effects) on
+ * `pf2e.resources.v1`, answers `hp` when that request's condition writes moved
+ * the hit points, and answers `states` to `pf2e.statistics.v1` asked with
+ * `states: true`. Apps send either only when the world advertises it, since
+ * an older build refuses the keys. NOT a procedure name — it has no handler. */
+export const CAP_PF2E_STATES = "pf2eStatesV1";
+
 /** The lanes that take `base` (the `CAP_WRITE_BASE` token rides them). */
 export const WRITE_BASE_PROCEDURES = [
   "actor.resources.v1",

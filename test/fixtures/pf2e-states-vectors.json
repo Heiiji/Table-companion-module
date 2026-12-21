@@ -1,0 +1,256 @@
+{
+  "schemaVersion": 1,
+  "about": "Pathfinder 2e custom states mirrored as pf2e effect Items. effectIds: the Item id derived from a state id (SHA-256 of the UTF-8 bytes of 'tc-state:' + the lowercase state UUID; for each of the first 16 digest bytes, the letter at byte % 62 of ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789). states: a custom state as the app sends it in the effects group, with the effect id, badge and FlatModifier rules the module writes.",
+  "effectIds": [
+    {
+      "stateId": "00000000-0000-0000-0000-000000000000",
+      "effectId": "38MPXTtpjzHIn5Hu"
+    },
+    {
+      "stateId": "0b6f4a0e-3c1d-4f6e-9a7b-2c8d1e5f6a01",
+      "effectId": "JQghC76CnijgsDR9"
+    },
+    {
+      "stateId": "0b6f4a0e-3c1d-4f6e-9a7b-2c8d1e5f6a02",
+      "effectId": "sMDUkC1wNJew8SxF"
+    },
+    {
+      "stateId": "9f1c2e3d-4b5a-4c6d-8e7f-a0b1c2d3e4f5",
+      "effectId": "NvTh44SgB9W7pkNa"
+    },
+    {
+      "stateId": "ffffffff-ffff-4fff-bfff-ffffffffffff",
+      "effectId": "EchNccflPKFdbJPq"
+    }
+  ],
+  "states": [
+    {
+      "name": "status bonus on attack rolls, valued state",
+      "state": {
+        "id": "0b6f4a0e-3c1d-4f6e-9a7b-2c8d1e5f6a01",
+        "name": "Blessing",
+        "value": 2,
+        "effects": [
+          {
+            "target": "attack-roll",
+            "operation": "flat",
+            "amount": 1,
+            "type": "status"
+          }
+        ]
+      },
+      "effectId": "JQghC76CnijgsDR9",
+      "badge": {
+        "type": "counter",
+        "value": 2
+      },
+      "rules": [
+        {
+          "key": "FlatModifier",
+          "selector": "attack-roll",
+          "type": "status",
+          "value": 1,
+          "slug": "tc-jqghc76cnijgsdr9-0",
+          "label": "Blessing"
+        }
+      ]
+    },
+    {
+      "name": "per-value penalty, the amount times the value",
+      "state": {
+        "id": "0b6f4a0e-3c1d-4f6e-9a7b-2c8d1e5f6a02",
+        "name": "Dread",
+        "value": 3,
+        "effects": [
+          {
+            "target": "all",
+            "operation": "flat",
+            "amount": -1,
+            "perValue": true,
+            "type": "status"
+          }
+        ]
+      },
+      "effectId": "sMDUkC1wNJew8SxF",
+      "badge": {
+        "type": "counter",
+        "value": 3
+      },
+      "rules": [
+        {
+          "key": "FlatModifier",
+          "selector": "all",
+          "type": "status",
+          "value": -3,
+          "slug": "tc-smdukc1wnjew8sxf-0",
+          "label": "Dread"
+        }
+      ]
+    },
+    {
+      "name": "untyped speed penalty, unvalued state, circumstance AC and item damage",
+      "state": {
+        "id": "9f1c2e3d-4b5a-4c6d-8e7f-a0b1c2d3e4f5",
+        "name": "Mud",
+        "effects": [
+          {
+            "target": "all-speeds",
+            "operation": "flat",
+            "amount": -10
+          },
+          {
+            "target": "ac",
+            "operation": "flat",
+            "amount": -2,
+            "type": "circumstance"
+          },
+          {
+            "target": "str-damage",
+            "operation": "flat",
+            "amount": 2,
+            "type": "item"
+          }
+        ]
+      },
+      "effectId": "NvTh44SgB9W7pkNa",
+      "badge": null,
+      "rules": [
+        {
+          "key": "FlatModifier",
+          "selector": "all-speeds",
+          "type": "untyped",
+          "value": -10,
+          "slug": "tc-nvth44sgb9w7pkna-0",
+          "label": "Mud"
+        },
+        {
+          "key": "FlatModifier",
+          "selector": "ac",
+          "type": "circumstance",
+          "value": -2,
+          "slug": "tc-nvth44sgb9w7pkna-1",
+          "label": "Mud"
+        },
+        {
+          "key": "FlatModifier",
+          "selector": "str-damage",
+          "type": "item",
+          "value": 2,
+          "slug": "tc-nvth44sgb9w7pkna-2",
+          "label": "Mud"
+        }
+      ]
+    },
+    {
+      "name": "nothing pf2e can express: dice, a roll mode, against the bearer, situational",
+      "state": {
+        "id": "00000000-0000-0000-0000-000000000000",
+        "name": "Odd",
+        "value": 0,
+        "effects": [
+          {
+            "target": "damage",
+            "operation": "dice",
+            "amount": 1
+          },
+          {
+            "target": "attack-roll",
+            "operation": "rollMode",
+            "rollMode": "advantage"
+          },
+          {
+            "target": "ac",
+            "operation": "flat",
+            "amount": -2,
+            "type": "circumstance",
+            "scope": "against"
+          },
+          {
+            "target": "perception",
+            "operation": "flat",
+            "amount": -2,
+            "type": "status",
+            "situational": true
+          }
+        ]
+      },
+      "effectId": "38MPXTtpjzHIn5Hu",
+      "badge": null,
+      "rules": []
+    },
+    {
+      "name": "unknown target or type, a zero amount, per value without a value; the slug keeps the effect's position",
+      "state": {
+        "id": "ffffffff-ffff-4fff-bfff-ffffffffffff",
+        "name": "Mixed",
+        "effects": [
+          {
+            "target": "initiative",
+            "operation": "flat",
+            "amount": 1,
+            "type": "status"
+          },
+          {
+            "target": "will",
+            "operation": "flat",
+            "amount": 1,
+            "type": "ability"
+          },
+          {
+            "target": "reflex",
+            "operation": "flat",
+            "amount": 0,
+            "type": "status"
+          },
+          {
+            "target": "fortitude",
+            "operation": "flat",
+            "amount": -1,
+            "perValue": true,
+            "type": "status"
+          }
+        ]
+      },
+      "effectId": "EchNccflPKFdbJPq",
+      "badge": null,
+      "rules": []
+    },
+    {
+      "name": "the slug keeps the effect's position when an earlier one is not expressed",
+      "state": {
+        "id": "ffffffff-ffff-4fff-bfff-ffffffffffff",
+        "name": "Mixed",
+        "value": 1,
+        "effects": [
+          {
+            "target": "initiative",
+            "operation": "flat",
+            "amount": 1,
+            "type": "status"
+          },
+          {
+            "target": "will",
+            "operation": "flat",
+            "amount": 1,
+            "type": "status"
+          }
+        ]
+      },
+      "effectId": "EchNccflPKFdbJPq",
+      "badge": {
+        "type": "counter",
+        "value": 1
+      },
+      "rules": [
+        {
+          "key": "FlatModifier",
+          "selector": "will",
+          "type": "status",
+          "value": 1,
+          "slug": "tc-echnccflpkfdbjpq-1",
+          "label": "Mixed"
+        }
+      ]
+    }
+  ]
+}

@@ -17,6 +17,7 @@ import {
   type ActorLike,
   type Dict,
 } from "./upsertShared.js";
+import { readStates, type Pf2eStatesV1 } from "./pf2eStates.js";
 
 /**
  * Foundry's prepared numbers for one Pathfinder 2e Actor
@@ -39,6 +40,11 @@ import {
  * `damage` / `critical` with `{ getFormula: true }`. The maximum Hit Points
  * are `system.attributes.hp.max` once prepared (rule elements such as the
  * Toughness feat included), which the stored Actor does not carry.
+ *
+ * With `states: true` (the `pf2eStatesV1` token) the reply also carries
+ * `states`: the Actor's effect Items, its persistent damage, whether an
+ * encounter is running with it, and the turn automations of the world's
+ * modules (`pf2eStates.ts` `readStates`). Without it the reply is unchanged.
  */
 
 const PROCEDURE = "pf2e.statistics.v1";
@@ -104,6 +110,7 @@ export interface Pf2eStatisticsV1 {
     damage: string | null;
     critical: string | null;
   }[];
+  states?: Pf2eStatesV1;
 }
 
 /** The prepared members this procedure reads, as pf2e 8.6.1 shapes them. */
@@ -143,8 +150,11 @@ export const pf2eStatisticsV1: Procedure = async (payload) => {
     "worldId",
     "expectedActorId",
     "actorType",
+    "states",
   ]);
   if (p.schemaVersion !== 1) invalid("schemaVersion must be 1");
+  if (p.states !== undefined && p.states !== true)
+    invalid("states must be true when present");
   identifier(p.worldId, "worldId", bindingId);
   const actorId = identifier(p.expectedActorId, "expectedActorId", documentId);
   const actorType = oneOf(p.actorType, "actorType", ACTOR_TYPES);
@@ -179,6 +189,7 @@ export const pf2eStatisticsV1: Procedure = async (payload) => {
     classDC: actorType === "character" ? stat(actor.classDC) : null,
     spellcasting: spellcasting(actor),
     strikes: await strikes(actor),
+    ...(p.states === true ? { states: await readStates(actor) } : {}),
   } satisfies Pf2eStatisticsV1;
 };
 
