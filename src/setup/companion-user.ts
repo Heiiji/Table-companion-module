@@ -7,6 +7,7 @@ import {
   companionAnchorId,
   pairedAgentUserId,
   setCompanionAnchorId,
+  setPairedAgentUserId,
 } from "./identity.js";
 
 /** The default service-user name the agent logs in as ("Companion"). The app
@@ -100,6 +101,10 @@ export async function ensureCompanionUser(): Promise<CompanionResult> {
   // Remember exactly which user we created: a pairing request from this user
   // is trusted without an extra click (see channel.ts).
   await setCompanionAnchorId(created.id);
+  // A paired user that no longer exists (deleted after the link) would keep the
+  // channel closed to the new one. Its pinned key stays: the next envelope that
+  // verifies against it names the new user (see channel.ts).
+  if (pairedAgentUserId()) await setPairedAgentUserId("");
   return { userId: created.id, password, existed: false };
 }
 

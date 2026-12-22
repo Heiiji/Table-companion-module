@@ -323,6 +323,7 @@ describe("Channel.onMessage", () => {
     try {
       await deliver({ tcaDisplay: "clear" }, "gm0");
       await deliver({ tcaDisplay: "show", view: { name: "Goblin" } }, "gm0");
+      await deliver({ tcaInvite: "show", code: "K7M4QR" }, "gm0");
       expect(warn).not.toHaveBeenCalled();
       expect(emitSpy).not.toHaveBeenCalled();
     } finally {

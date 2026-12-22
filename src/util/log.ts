@@ -14,7 +14,7 @@ export const log = {
   },
 };
 
-/** Localize a key under this module's namespace, e.g. localize("setup.title"). */
+/** Localize a key under this module's namespace, e.g. localize("setup.copied"). */
 export function localize(key: string, data?: Record<string, string>): string {
   const full = `${MODULE_ID}.${key}`;
   const i18n = game.i18n;

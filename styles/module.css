@@ -1,8 +1,12 @@
 .chat-message.tca-lantern {
   border-inline-start: 3px solid #ba8b47;
 }
-.tca-lantern .message-header .message-metadata { flex: 0 0 auto; }
-.tca-lantern .message-header:has(.tca-lantern-status:not([hidden])) .message-timestamp {
+.tca-lantern .message-header .message-metadata {
+  flex: 0 0 auto;
+}
+.tca-lantern
+  .message-header:has(.tca-lantern-status:not([hidden]))
+  .message-timestamp {
   display: none;
 }
 .tca-lantern .message-sender::before {
@@ -15,17 +19,27 @@
   background: url("./lantern.png") center / contain no-repeat;
   border-radius: 3px;
 }
-.tca-lantern .whisper-to { display: none; }
+.tca-lantern .whisper-to {
+  display: none;
+}
 .tca-lantern .tca-lantern-greeting {
   margin: 0.24rem 0;
-  font: 1.08rem/1.25 Georgia, serif;
+  font:
+    1.08rem/1.25 Georgia,
+    serif;
 }
-.tca-lantern .message-content { display: flow-root; }
-.tca-lantern .tca-lantern-link, .tca-lantern .tca-lantern-status {
+.tca-lantern .message-content {
+  display: flow-root;
+}
+.tca-lantern .tca-lantern-link,
+.tca-lantern .tca-lantern-status {
   font-size: var(--font-size-12, 12px);
   color: inherit;
 }
-.tca-lantern .tca-lantern-link { text-decoration: underline; text-underline-offset: 2px; }
+.tca-lantern .tca-lantern-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
 .tca-lantern .tca-lantern-status {
   flex: 0 0 auto;
   width: auto;
@@ -38,102 +52,490 @@
   background: transparent;
   line-height: inherit;
 }
-.tca-lantern .tca-lantern-status[hidden] { display: none; }
-.tca-lantern-status::before { content: "●"; margin-inline-end: 0.3em; }
-.tca-lantern-status[data-state="active"]::before { color: var(--color-level-success, #478155); }
-.tca-lantern-status[data-state="check"]::before { color: var(--color-level-warning, #a16223); }
-
-.tca-setup .tca-hint,
-.tca-password .tca-warn {
-  font-size: var(--font-size-12, 12px);
-  opacity: 0.85;
+.tca-lantern .tca-lantern-status[hidden] {
+  display: none;
+}
+.tca-lantern-status::before {
+  content: "●";
+  margin-inline-end: 0.3em;
+}
+.tca-lantern-status[data-state="active"]::before {
+  color: var(--color-level-success, #478155);
+}
+.tca-lantern-status[data-state="check"]::before {
+  color: var(--color-level-warning, #a16223);
 }
 
-.tca-status {
-  margin: 0.5rem 0;
-  border: 1px solid var(--color-border-light-tertiary, #bbb);
-  border-radius: 4px;
-  padding: 0.25rem 0.5rem;
+/* The module's own windows (link, invite) and its button in the players panel.
+   One dark palette under Foundry's light and dark themes alike, so every colour
+   is set here: text on its background is at least 7:1, the button edges 3:1. */
+.tca-window,
+.tca-panel-button {
+  --tca-gold: #d3a45f;
+  --tca-amber: #e8b96f;
+  --tca-text: #efe9dd;
+  --tca-muted: #b3abba;
+  --tca-line: #3b3745;
+  --tca-control: #2a2733;
 }
 
-.tca-status-row {
+.tca-window.application {
+  background: #1c1a23;
+  color: var(--tca-text);
+  border: 1px solid var(--tca-line);
+  border-radius: 8px;
+  font-family: var(--font-sans, sans-serif);
+  font-size: 16px;
+  line-height: 1.4;
+}
+.tca-window:focus {
+  outline: none;
+}
+
+.tca-window .window-header {
+  flex: 0 0 44px;
+  gap: 9px;
+  padding: 0 2px 0 12px;
+  background: #131219;
+  border-bottom: 1px solid var(--tca-line);
+}
+.tca-window .window-header .window-icon {
+  width: 20px;
+  height: 20px;
+  background: url("./lantern.png") center / contain no-repeat;
+}
+.tca-window .window-header .window-title {
+  color: var(--tca-text);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 44px;
+}
+.tca-window .window-header button.header-control {
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  color: var(--tca-muted);
+  font-size: 18px;
+}
+
+.tca-window .window-content {
+  display: block;
+  position: relative;
+  min-height: 0;
+  padding: 0;
+  overflow-y: auto;
+}
+
+.tca-window .tca-sr {
+  position: absolute;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+
+.tca-body h2,
+.tca-body p,
+.tca-body ul,
+.tca-body dl,
+.tca-body dd {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  color: inherit;
+}
+.tca-body h2 {
+  font: 600 22px/1.25 var(--font-sans, sans-serif);
+  overflow-wrap: anywhere;
+  text-shadow: none;
+}
+.tca-body h2:focus {
+  outline: none;
+}
+.tca-body .tca-main :is(h2, p) {
+  text-wrap: balance;
+}
+.tca-body p {
+  font-size: 17px;
+}
+.tca-body .tca-hint {
+  color: var(--tca-muted);
+  font-size: 15px;
+}
+.tca-body a {
+  color: #e2bd84;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.tca-body a:hover {
+  color: #f3d9ae;
+}
+
+.tca-body .tca-main {
   display: flex;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.15rem 0;
-}
-
-.tca-status-row .tca-ok {
-  color: var(--color-level-success, #18520b);
-}
-
-.tca-status-row .tca-off {
-  color: var(--color-text-dark-secondary, #7a7971);
-}
-
-.tca-pending {
-  margin: 0.5rem 0;
-  padding: 0.25rem 0.5rem;
-  border: 1px solid var(--color-level-warning, #aa5502);
-  border-radius: 4px;
-}
-
-.tca-password-box {
-  margin: 0.5rem 0;
-  padding: 0.5rem;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 24px 20px;
   text-align: center;
-  background: var(--color-bg-option, #00000010);
-  border-radius: 4px;
+}
+.tca-body .tca-icon {
+  color: var(--tca-gold);
+  font-size: 48px;
+  line-height: 1;
 }
 
-.tca-password-box code {
-  font-size: var(--font-size-18, 18px);
-  letter-spacing: 1px;
-  user-select: all;
-}
-
-.tca-password .tca-warn {
-  color: var(--color-level-warning, #aa5502);
-}
-
-.tca-actions {
+.tca-body .tca-row {
+  align-self: stretch;
   display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin: 0.5rem 0;
+  gap: 10px;
 }
 
-.tca-actions button {
-  flex: 1 1 auto;
+.tca-body button {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  height: auto;
+  min-height: 44px;
+  margin: 0;
+  padding: 4px 8px;
+  border: 1px solid #77708a;
+  border-radius: 6px;
+  background: var(--tca-control);
+  color: var(--tca-text);
+  font: 500 16px/1.2 var(--font-sans, sans-serif);
+  white-space: normal;
+  cursor: pointer;
+}
+.tca-body button:hover {
+  background: #383444;
+  color: #fff;
+  box-shadow: none;
+}
+.tca-body button.tca-primary {
+  border-color: var(--tca-gold);
+  background: var(--tca-gold);
+  color: #1d1509;
+  font-weight: 600;
+}
+.tca-body button.tca-primary:hover {
+  background: #e2b979;
+  color: #1d1509;
+}
+.tca-body button.tca-outline {
+  border-color: var(--tca-gold);
+}
+.tca-body button.tca-copy {
+  flex: 0 0 156px;
+}
+.tca-body button.tca-wide {
+  flex: none;
+  align-self: stretch;
+}
+.tca-body button.tca-big {
+  flex: none;
+  align-self: stretch;
+  min-height: 60px;
+  font-size: 19px;
+}
+.tca-body :is(button, a, summary, code):focus-visible,
+.tca-panel-button:focus-visible,
+.tca-window .window-header button:focus-visible {
+  outline: 2px solid #f3d9ae;
+  outline-offset: 2px;
 }
 
-.tca-password .tca-copy {
-  width: 100%;
-  margin: 0.25rem 0 0.5rem;
+/* What must be done first: the missing user, then the unseen sheets. */
+.tca-body .tca-alert,
+.tca-body .tca-banner {
+  display: flex;
+  flex-direction: column;
+  background: #3a2c17;
+  border-bottom: 1px solid #6b5128;
 }
-
-.tca-qr {
+.tca-body .tca-alert {
+  align-items: center;
+  gap: 14px;
+  padding: 26px 20px 24px;
+  text-align: center;
+}
+.tca-body .tca-alert .tca-icon {
+  color: var(--tca-amber);
+}
+.tca-body .tca-banner {
+  gap: 12px;
+  padding: 16px 20px;
+}
+.tca-body .tca-banner p {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.tca-body .tca-banner button {
+  flex: none;
+}
+.tca-body .tca-get {
   display: flex;
   justify-content: center;
-  margin: 0.25rem 0 0.5rem;
+  padding: 10px 20px;
+}
+.tca-body .tca-get a {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
 }
 
-.tca-qr img {
-  width: 160px;
-  height: 160px;
-  image-rendering: pixelated;
+.tca-body .tca-qr {
+  display: block;
+  width: 240px;
+  height: 240px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
   background: #fff;
-  padding: 4px;
-  border-radius: 4px;
+}
+.tca-body .tca-code {
+  padding-left: 0.16em;
+  font-size: 38px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  user-select: all;
+}
+.tca-join .tca-main {
+  gap: 18px;
+}
+.tca-join .tca-body h2 {
+  font-size: 26px;
+  line-height: 1.2;
+}
+.tca-join .tca-body .tca-qr {
+  width: 308px;
+  height: 308px;
+}
+.tca-join .tca-body .tca-code {
+  font-size: 46px;
 }
 
-.tca-password .tca-scan {
+.tca-body .tca-phone {
+  align-items: stretch;
+  gap: 18px;
+  padding: 20px;
+  text-align: left;
+}
+.tca-body .tca-phone h2 {
   text-align: center;
-  margin-bottom: 0.25rem;
+}
+.tca-body .tca-scan {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.tca-body .tca-scan .tca-qr {
+  width: 132px;
+  height: 132px;
+}
+.tca-body .tca-password {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 16px;
+  border-top: 1px solid var(--tca-line);
+}
+.tca-body .tca-password code {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  display: grid;
+  place-items: center;
+  padding: 4px 8px;
+  border: 1px solid #4a4556;
+  border-radius: 6px;
+  background: #131219;
+  color: var(--tca-text);
+  font:
+    17px/1.3 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.tca-body .tca-password button.tca-copy {
+  flex-basis: 106px;
 }
 
-.tca-linked {
-  color: var(--color-level-success, #18520b);
+.tca-body .tca-fingerprint {
+  font-size: 25px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.tca-body .tca-players {
+  align-self: stretch;
+  list-style: none;
+  text-align: left;
+}
+.tca-body .tca-players li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  margin: 0;
+  border-bottom: 1px solid #2c2935;
+}
+.tca-body .tca-players li:last-child {
+  border-bottom: 0;
+}
+.tca-body .tca-players li::before {
+  content: "";
+  flex: none;
+  box-sizing: border-box;
+  width: 9px;
+  height: 9px;
+  border: 2px solid #8b8499;
+  border-radius: 50%;
+}
+.tca-body .tca-players li[data-state="inSession"]::before {
+  border-color: #79c497;
+  background: #79c497;
+}
+.tca-body .tca-players li[data-state="appOpen"]::before {
+  border-color: #79c497;
+}
+.tca-body .tca-players span:first-child {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.tca-body .tca-players span:last-child {
+  color: var(--tca-muted);
+  font-size: 15px;
+}
+
+.tca-body .tca-settings {
+  border-top: 1px solid var(--tca-line);
+  background: #17151d;
+}
+.tca-body .tca-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 44px;
+  padding: 0 16px;
+  color: var(--tca-muted);
+  font-size: 15px;
+  list-style: none;
+  cursor: pointer;
+}
+.tca-body .tca-settings summary::-webkit-details-marker {
+  display: none;
+}
+.tca-body .tca-settings summary:focus-visible {
+  outline-offset: -2px;
+}
+.tca-body .tca-settings summary i {
+  width: 16px;
+  font-size: 13px;
+  text-align: center;
+}
+.tca-body .tca-settings[open] summary i {
+  transform: rotate(90deg);
+}
+.tca-body .tca-state {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--tca-amber);
+}
+.tca-body .tca-state::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.tca-body .tca-state.tca-ok {
+  color: #8fd3ab;
+}
+.tca-body .tca-settings > div {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 2px 16px 16px;
+}
+.tca-body .tca-settings dl {
+  display: block;
+}
+.tca-body .tca-settings dl div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 30px;
+  font-size: 15px;
+}
+.tca-body .tca-settings dt {
+  flex: none;
+  max-width: 60%;
+  color: var(--tca-muted);
+  font-weight: 400;
+  overflow-wrap: anywhere;
+}
+.tca-body .tca-settings dd {
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+.tca-body .tca-settings button {
+  font-size: 15px;
+}
+
+#players .tca-panel-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  margin: 6px 0;
+  padding: 4px 8px;
+  border: 1px solid #77708a;
+  border-radius: 6px;
+  background: var(--tca-control);
+  color: var(--tca-text);
+  font: 500 14px/1.2 var(--font-sans, sans-serif);
+  white-space: normal;
+  cursor: pointer;
+}
+#players .tca-panel-button:hover {
+  background: #383444;
+  color: #fff;
+  box-shadow: none;
+}
+#players .tca-panel-button.tca-alerting {
+  border-color: var(--tca-gold);
+  background: var(--tca-gold);
+  color: #1d1509;
+  font-weight: 600;
+}
+#players .tca-panel-button.tca-alerting:hover {
+  background: #e2b979;
+  color: #1d1509;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tca-window,
+  .tca-window *,
+  .tca-panel-button {
+    transition: none !important;
+  }
 }
 
 /* Shared-screen / projector display (`display.show`). Dedicated

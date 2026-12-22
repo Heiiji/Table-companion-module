@@ -205,10 +205,18 @@ type DialogV2Class = (new (options: unknown) => DialogInstance) & {
   confirm?(options: unknown): Promise<unknown>;
 };
 
-/** `foundry.applications.api.ApplicationV2`, as far as a subclass that only
- * overrides `render` needs it. */
+/** `foundry.applications.api.ApplicationV2`, as far as the settings launcher
+ * and the module's own windows need it. Foundry serializes `render` and `close`:
+ * a close asked during a render runs after it. */
 type ApplicationV2Class = new (options?: unknown) => {
-  render(options?: unknown): unknown;
+  /** Absent before the first render and after a close. */
+  element?: HTMLElement | null;
+  render(options?: unknown): Promise<unknown>;
+  close(): Promise<unknown>;
+  bringToFront?(): void;
+  minimized?: boolean;
+  /** Merges into the current position and keeps the window on screen. */
+  setPosition?(position: object): unknown;
 };
 
 /** A Combatant embedded in a Combat, as the combat mirror reads it. */

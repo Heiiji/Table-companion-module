@@ -4,6 +4,12 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- A new Table Companion window replaces the setup panel: it shows one thing at a time, either what is missing to link the app and how to fix it, or the table's invite (QR code and join code), which the Gamemaster can show on every connected player's screen. A button in Foundry VTT's players panel opens it, and turns gold when something needs attention.
+
 ## [0.35.0] - 2026-12-21
 
 ### Added

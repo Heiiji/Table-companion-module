@@ -13,14 +13,15 @@
         "pf2e": "Je vous souhaite une réussite critique !",
         "other": "Bonne partie à toute la table !"
       },
-      "status": { "active": "Liaison active", "setup": "À configurer", "waiting": "En attente", "check": "À vérifier" }
+      "status": {
+        "active": "Liaison active",
+        "setup": "À configurer",
+        "waiting": "En attente",
+        "check": "À vérifier"
+      }
     },
     "common": {
-      "yes": "Oui",
-      "no": "Non",
-      "close": "Fermer",
-      "done": "Terminé",
-      "refresh": "Actualiser"
+      "close": "Fermer"
     },
     "chatMark": {
       "annulled": "Annulé",
@@ -31,112 +32,186 @@
       "status": "En jeu"
     },
     "setup": {
-      "title": "Table Companion — Configuration",
       "menu": {
         "name": "Table Companion",
         "label": "Ouvrir la configuration",
-        "hint": "Configurez l’utilisateur Companion et consultez l’état du lien avec l’application."
+        "hint": "Reliez l’app à ce monde et invitez vos joueurs."
       },
-      "intro": "Reliez ce monde à l’application Table Companion. Créez l’utilisateur Companion dédié une seule fois, puis copiez son mot de passe (ou scannez le QR code) dans l’application pour relier votre table.",
-      "ownershipHint": "Astuce : donnez à l’utilisateur Companion la permission Observateur (pour afficher) ou Propriétaire (pour modifier) sur les personnages de vos joueurs, afin que l’application puisse afficher et mettre à jour leurs feuilles.",
-      "button": {
-        "create": "Créer l’utilisateur Companion",
-        "resetPassword": "Réinitialiser le mot de passe",
-        "resetPairing": "Réinitialiser l’appairage",
-        "trust": "Faire confiance",
-        "ignore": "Ignorer"
+      "panel": {
+        "invite": "Inviter les joueurs",
+        "insecure": "Passer en HTTPS",
+        "noUser": "Créer l’utilisateur Companion",
+        "phone": "Relier votre téléphone",
+        "request": "Demande de liaison",
+        "problem": "Vérifier le lien"
       },
       "status": {
-        "userExists": "Utilisateur Companion",
-        "userOnline": "Companion connecté",
-        "link": "Lien avec l’app",
-        "linkLive": "Actif",
-        "linkIdle": "En attente",
-        "pairing": "Identité de l’agent",
-        "paired": "Appairé",
-        "notPaired": "Non appairé",
-        "linkedHint": "Relié — l’application est connectée à ce monde.",
-        "pendingPairing": "Demande d’appairage",
-        "pendingValue": "de {name} · {fingerprint}",
-        "pairedAs": "Appairé · {fingerprint} · {name}",
-        "replySigning": "Signature des réponses",
-        "signingActive": "Active",
-        "signingUnavailable": "Indisponible dans ce navigateur",
-        "signingKeyMismatch": "Clé différente — l’application est appairée à un autre navigateur",
-        "signingWorldMismatch": "L’application est liée à un autre monde",
-        "signingNotEnrolled": "Pas encore enregistrée pour ce navigateur",
-        "signingStandby": "Enregistrée — ce navigateur signe dès qu’il répond",
-        "clockOffset": "Décalage d’horloge",
-        "clockOffsetValue": "{seconds} s"
+        "linked": "Relié",
+        "check": "À vérifier",
+        "todo": "À faire",
+        "phone": "En attente du téléphone",
+        "request": "Demande de liaison",
+        "busy": "En cours"
       },
-      "notify": {
-        "exists": "L’utilisateur {name} existe déjà — rien n’a changé.",
-        "pairingReset": "Appairage de l’agent réinitialisé — la prochaine connexion de l’agent réappairera.",
-        "noUser": "Créez d’abord l’utilisateur Companion, vous pourrez ensuite réinitialiser son mot de passe.",
-        "keyStoreFallback": "Table Companion : ce navigateur n’a pas pu stocker sa clé de signature de façon sécurisée ; elle est conservée dans les réglages du navigateur. L’appairage fonctionne toujours.",
-        "paired": "Table Companion : appairé avec le service de l’application (clé {fingerprint}).",
-        "pairingRequest": "Table Companion : l’utilisateur Foundry « {name} » demande à s’appairer comme service de l’application (clé {fingerprint}). Acceptez ou ignorez la demande dans la configuration de Table Companion.",
-        "pairingRefusedOwnsActor": "Table Companion : demande d’appairage refusée pour l’utilisateur Foundry « {name} » : cet utilisateur possède un acteur, et l’utilisateur de service de l’application n’en possède aucun. Un compte joueur ne peut pas s’appairer comme l’application.",
-        "pairingRefusedOtherPending": "Table Companion : demande d’appairage de l’utilisateur Foundry « {name} » ignorée, car celle de « {pending} » attend encore. Acceptez ou ignorez d’abord celle-ci dans la configuration de Table Companion.",
-        "noSigner": "Table Companion : ce navigateur n’a pas pu créer de clé de signature, le service de l’application ne peut donc pas se fier aux réponses de ce monde. Utilisez un navigateur récent en https.",
-        "insecureContext": "Table Companion a besoin d’une connexion sécurisée (HTTPS, ou localhost) et d’un navigateur récent : ce navigateur ne peut pas vérifier les signatures, ce que le http simple bloque, l’application ne peut donc pas se connecter. Voir la configuration de Table Companion.",
-        "procedureFailed": "Table Companion : la requête « {procedure} » de l’application a échoué dans ce monde. La console du navigateur (F12) en donne le détail."
+      "copied": "Copié",
+      "insecure": {
+        "title": "Ouvrez Foundry VTT en HTTPS",
+        "text": "En HTTP simple, l’app ne peut pas se relier."
       },
-      "password": {
-        "title": "Mot de passe Companion",
-        "intro": "L’utilisateur {name} a été créé. Copiez ce mot de passe dans l’application Table Companion maintenant — il n’est affiché qu’une seule fois.",
-        "introReset": "{name} a un nouveau mot de passe. Copiez-le dans l’application Table Companion maintenant — il n’est affiché qu’une seule fois.",
-        "scanHint": "Ou scannez ceci avec l’application Table Companion pour appairer instantanément :",
-        "warning": "Ne vous connectez jamais à Foundry en tant que {name} : Foundry n’autorise qu’une session par utilisateur, donc le faire déconnecte l’application.",
-        "copy": "Copier le mot de passe",
-        "copied": "Mot de passe copié dans le presse-papiers.",
-        "copyManual": "Copie automatique impossible — sélectionnez le mot de passe ci-dessus et copiez-le manuellement.",
-        "recover": "Perdu plus tard ? Ouvrez cette configuration et utilisez Réinitialiser le mot de passe pour en générer un nouveau — inutile de supprimer l’utilisateur ni de redonner les permissions."
+      "noUser": {
+        "title": "L’utilisateur Companion manque",
+        "text": "L’app se connecte à ce monde avec lui.",
+        "create": "Créer l’utilisateur Companion",
+        "getApp": "Obtenir l’app"
       },
-      "error": {
-        "gmOnly": "Seul un Maître de Jeu peut lancer la configuration de Table Companion.",
-        "createFailed": "Impossible de créer l’utilisateur Companion.",
-        "resetFailed": "Impossible de réinitialiser le mot de passe Companion."
+      "phone": {
+        "title": "Reliez votre téléphone de MJ",
+        "scan": "Scannez avec l’app",
+        "type": "Puis tapez ce mot de passe",
+        "copy": "Copier",
+        "once": "Affiché une seule fois.",
+        "qr": "QR code de liaison, à scanner avec l’app Table Companion"
+      },
+      "request": {
+        "title": "Ce téléphone est-il le vôtre ?",
+        "from": "Il se connecte en tant que « {name} ».",
+        "compare": "Le même code doit s’afficher dans votre app, écran Foundry VTT.",
+        "ignore": "Ignorer",
+        "trust": "Relier"
+      },
+      "problem": {
+        "clock": {
+          "title": "L’heure de cet ordinateur semble fausse",
+          "text": "Activez le réglage automatique de l’heure."
+        },
+        "linking": {
+          "title": "Liaison en cours…",
+          "text": "Gardez cette fenêtre ouverte quelques secondes."
+        },
+        "otherGm": {
+          "title": "{name} doit ouvrir cette fenêtre",
+          "text": "C’est son navigateur qui relie l’app à ce monde."
+        },
+        "unlinked": {
+          "title": "L’app n’est pas encore reliée",
+          "text": "Un nouveau mot de passe relie votre téléphone.",
+          "action": "Relier mon téléphone"
+        },
+        "offline": {
+          "title": "L’app est déconnectée",
+          "text": "Reconnectez-la depuis l’app, écran Foundry VTT."
+        },
+        "world": {
+          "title": "L’app est reliée à un autre monde",
+          "text": "Dans l’app, reliez votre table à ce monde."
+        },
+        "repair": {
+          "title": "L’app ne reconnaît pas ce navigateur",
+          "text": "Dans l’app, écran Foundry VTT, touchez « Réappairer »."
+        },
+        "enrolling": {
+          "title": "L’app découvre ce navigateur…",
+          "text": "Gardez cette fenêtre ouverte. Si cela dure, touchez « Réappairer » dans l’app."
+        },
+        "browser": {
+          "title": "Ce navigateur est trop ancien",
+          "text": "Ouvrez Foundry VTT dans un navigateur à jour."
+        },
+        "silent": {
+          "title": "L’app ne répond pas",
+          "text": "Ouvrez votre table dans l’app, puis réessayez.",
+          "action": "Réessayer"
+        }
+      },
+      "invite": {
+        "title": "Votre table est ouverte",
+        "qr": "QR code d’invitation, à scanner avec l’app Table Companion",
+        "show": "Montrer aux joueurs",
+        "hide": "Masquer chez {n} joueurs",
+        "hideOne": "Masquer chez {n} joueur",
+        "copy": "Copier le code"
+      },
+      "closed": {
+        "title": "Ouvrez « {table} » sur votre téléphone",
+        "titleUnnamed": "Ouvrez votre table dans l’app",
+        "text": "Table en Wi-Fi local ? Montrez le QR depuis votre app."
+      },
+      "join": {
+        "title": "Rejoignez",
+        "titleUnnamed": "Rejoignez la table",
+        "type": "ou tapez ce code dans Table Companion"
+      },
+      "unseen": {
+        "one": "L’app ne voit pas la fiche de {names}.",
+        "many": "L’app ne voit pas {count} fiches : {names}.",
+        "showOne": "Rendre la fiche visible",
+        "showMany": "Rendre les fiches visibles"
       },
       "players": {
-        "title": "Joueurs dans l’appli",
+        "title": "Joueurs dans l’app",
         "seat": "Place {n}",
         "inSession": "En session",
         "appOpen": "Appli ouverte",
         "offline": "Hors ligne",
-        "unknown": "État inconnu — aucune nouvelle du service de l’application depuis plus de 3 minutes."
+        "unknown": "Inconnu"
       },
-      "visibility": {
-        "label": "Personnages joueurs",
-        "value": "{name} en voit {n} sur {m}",
-        "unseen": "{name} ne voit pas : {names}. L’application n’affiche un personnage qu’une fois que {name} a au moins la permission Observateur sur lui.",
-        "share": "Partager avec {name}",
-        "confirmTitle": "Partager les personnages joueurs",
-        "confirm": "Donner à {name} la permission Observateur sur les personnages joueurs qu’il ne voit pas ({count}) ? Aucun autre acteur ne change et aucune permission n’est abaissée.",
-        "shared": "Personnages joueurs partagés avec {name} : {count}.",
-        "shareFailed": "Impossible de partager les personnages joueurs avec {name}."
-      },
-      "pendingCompare": "Comparez-la avec l’empreinte d’appairage affichée dans l’écran de connexion Foundry de Table Companion avant de l’accepter.",
-      "pendingHint": "N’acceptez que si {name} est bien l’utilisateur lié dans l’application Table Companion : sinon, un joueur pourrait se faire passer pour l’application.",
-      "hint": {
-        "keyMismatch": "Ouvrez Foundry depuis le navigateur appairé à l’application, ou touchez « Réappairer » dans l’application Table Companion, puis cliquez sur « Actualiser ».",
-        "keyNotEnrolled": "Ce navigateur enregistre sa clé de réponse tant que cette configuration est ouverte ; cette ligne se met à jour en quelques secondes. Si cela persiste, touchez « Réappairer » dans l’application Table Companion.",
-        "insecureContext": "Table Companion a besoin d’une connexion sécurisée (HTTPS, ou localhost) et d’un navigateur récent : ce navigateur ne peut pas vérifier les signatures, ce que le http simple bloque, l’application ne peut donc ni s’appairer ni se connecter.",
-        "worldMismatch": "Liez à nouveau l’application à ce monde, ou rouvrez dans Foundry le monde auquel elle était liée.",
-        "noSigner": "Ce navigateur n’a pas pu créer de clé de signature : le service de l’application ignore donc les réponses de ce monde et l’envoi des personnages Knight est désactivé. Utilisez un navigateur récent en https.",
-        "clockOffset": "L’horloge de cet ordinateur et celle du service de l’application diffèrent de plus de 45 secondes ; au-delà de 90 secondes, tous les messages sont ignorés. Réglez l’heure automatique sur les deux."
+      "settings": {
+        "title": "Réglages du lien",
+        "user": "Utilisateur",
+        "userOnline": "{name}, connecté",
+        "userOffline": "{name}, hors ligne",
+        "userMissing": "Absent",
+        "link": "Service de l’app",
+        "linkLive": "Actif",
+        "linkIdle": "Sans réponse",
+        "fingerprint": "Empreinte du lien",
+        "browser": "Ce navigateur",
+        "browserKey": {
+          "known": "Reconnu",
+          "unknown": "Non reconnu",
+          "unable": "Ne peut pas signer ses réponses",
+          "standby": "Le navigateur d’un autre MJ répond"
+        },
+        "world": "Monde",
+        "worldOther": "L’app en suit un autre",
+        "clock": "Décalage d’horloge",
+        "seconds": "{seconds} s",
+        "sheets": "Fiches vues par l’app",
+        "sheetsValue": "{n} sur {m}",
+        "version": "Version",
+        "newPassword": "Nouveau mot de passe",
+        "resetLink": "Réinitialiser le lien",
+        "warning": "Ne vous connectez jamais à Foundry VTT en tant que {name} : l’app serait déconnectée."
       },
       "confirm": {
-        "resetPasswordTitle": "Réinitialiser le mot de passe ?",
-        "resetPassword": "{name} reçoit un nouveau mot de passe et l’actuel cesse de fonctionner : l’application ne peut plus se connecter à ce monde tant que vous n’y avez pas saisi le nouveau mot de passe, ou scanné le nouveau QR code.",
-        "resetPairingTitle": "Réinitialiser l’appairage ?",
-        "resetPairing": "Ce monde oublie le service de l’application et ce navigateur reçoit une nouvelle clé de réponse. L’application doit s’appairer à nouveau : gardez cette configuration ouverte pendant qu’elle se reconnecte, et touchez « Réappairer » dans l’application Table Companion si cette configuration le demande."
+        "password": {
+          "title": "Nouveau mot de passe ?",
+          "text": "Le mot de passe actuel de {name} cesse de fonctionner : il faudra taper le nouveau dans l’app.",
+          "yes": "Nouveau mot de passe"
+        },
+        "link": {
+          "title": "Réinitialiser le lien ?",
+          "text": "Ce monde oublie l’app, qui doit se relier à nouveau. Gardez la fenêtre ouverte pendant ce temps ; si elle le demande, touchez « Réappairer » dans l’app.",
+          "yes": "Réinitialiser le lien"
+        }
       },
-      "firstRun": {
-        "title": "Table Companion",
-        "body": "Table Companion n’est pas encore relié à ce monde. Ouvrez la configuration pour créer l’utilisateur Companion et appairer l’application.",
-        "open": "Ouvrir la configuration",
-        "later": "Plus tard"
+      "error": {
+        "gmOnly": "Seul un Maître de Jeu peut ouvrir la configuration de Table Companion.",
+        "createFailed": "Impossible de créer l’utilisateur Companion.",
+        "resetFailed": "Impossible de changer le mot de passe Companion.",
+        "shareFailed": "Impossible de rendre les fiches visibles pour l’app.",
+        "copy": "Copie impossible : sélectionnez le texte et copiez-le à la main.",
+        "noPlayers": "Aucun joueur n’est connecté à ce monde."
+      },
+      "notify": {
+        "keyStoreFallback": "Table Companion : ce navigateur n’a pas pu stocker sa clé de signature de façon sécurisée ; elle est conservée dans les réglages du navigateur. L’appairage fonctionne toujours.",
+        "paired": "Table Companion : l’app est reliée à ce monde.",
+        "pairingRequest": "Table Companion : un téléphone demande à se relier, avec l’utilisateur Foundry VTT « {name} ». Répondez dans la fenêtre Table Companion.",
+        "pairingRefusedOwnsActor": "Table Companion : demande d’appairage refusée pour l’utilisateur Foundry VTT « {name} » : cet utilisateur possède un acteur, et l’utilisateur de service de l’application n’en possède aucun. Un compte joueur ne peut pas s’appairer comme l’application.",
+        "pairingRefusedOtherPending": "Table Companion : demande d’appairage de l’utilisateur Foundry VTT « {name} » ignorée, car celle de « {pending} » attend encore. Répondez d’abord à celle-ci dans la fenêtre Table Companion.",
+        "noSigner": "Table Companion : ce navigateur ne peut pas signer ses réponses, l’app les ignore donc. Utilisez un navigateur à jour, en HTTPS.",
+        "insecureContext": "Table Companion a besoin de HTTPS et d’un navigateur à jour pour relier l’app. Voir la fenêtre Table Companion.",
+        "procedureFailed": "Table Companion : la requête « {procedure} » de l’application a échoué dans ce monde. La console du navigateur (F12) en donne le détail."
       }
     }
   }

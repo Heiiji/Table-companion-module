@@ -15,6 +15,11 @@ export const CHANNEL = `module.${MODULE_ID}`;
  * listener applies them. */
 export const DISPLAY_TAG = "tcaDisplay";
 
+/** Discriminator key of a Gamemaster's « show the invite to the players » frame
+ * on `CHANNEL` (`{ tcaInvite: "show" | "update" | "hide", … }`), ignored by the
+ * agent channel like the projector's. */
+export const INVITE_TAG = "tcaInvite";
+
 /** Envelope schema version this build speaks. Bump only on a breaking change to
  * the envelope shape; additive fields/procedures must NOT bump it. */
 export const ENVELOPE_VERSION = 1;
@@ -58,7 +63,7 @@ export const SETTING_AGENT_USER = "agentUserId";
 
 /** World-setting key holding the id of the service user this module created
  * ("Create Companion user"). A pairing request from exactly this user needs no
- * extra confirmation; any other user needs the GM's explicit "Trust". */
+ * extra confirmation; any other user needs the GM's explicit "Link". */
 export const SETTING_COMPANION_ANCHOR = "companionUserId";
 
 /** CLIENT-scoped setting key holding THIS browser's module response-signing
@@ -79,7 +84,7 @@ export const SETTING_MODULE_KEYPAIR = "moduleResponseKeypair";
  * capModuleResponseSignatureV1. NOT a procedure name — it has no handler. */
 export const CAP_RESPONSE_SIG = "moduleResponseSignatureV1";
 
-/** Module → backend event a Gamemaster browser sends while its setup dialog is
+/** Module → backend event a Gamemaster browser sends while its setup window is
  * open: enroll this browser's reply key for this Foundry user (payload
  * `{mode: "add" | "replace"}`, the key in `peer.pubKey`), so several GM
  * browsers each sign replies the backend accepts. "replace", sent after « Reset

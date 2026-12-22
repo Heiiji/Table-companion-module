@@ -13,14 +13,15 @@
         "pf2e": "Here’s to a critical success!",
         "other": "Have a great game, everyone!"
       },
-      "status": { "active": "Link active", "setup": "Set up", "waiting": "Waiting", "check": "Check link" }
+      "status": {
+        "active": "Link active",
+        "setup": "Set up",
+        "waiting": "Waiting",
+        "check": "Check link"
+      }
     },
     "common": {
-      "yes": "Yes",
-      "no": "No",
-      "close": "Close",
-      "done": "Done",
-      "refresh": "Refresh"
+      "close": "Close"
     },
     "chatMark": {
       "annulled": "Cancelled",
@@ -31,72 +32,120 @@
       "status": "In play"
     },
     "setup": {
-      "title": "Table Companion — Setup",
       "menu": {
         "name": "Table Companion",
         "label": "Open setup",
-        "hint": "Set up the Companion user and view the app link status."
+        "hint": "Link the app to this world and invite your players."
       },
-      "intro": "Connect this world to the Table Companion app. Create the dedicated Companion user once, then paste its password (or scan the QR code) into the app to link your table.",
-      "ownershipHint": "Tip: give the Companion user Observer (to display) or Owner (to edit) permission on your players' characters, so the app can show and update their sheets.",
-      "button": {
-        "create": "Create Companion user",
-        "resetPassword": "Reset password",
-        "resetPairing": "Reset pairing",
-        "trust": "Trust",
-        "ignore": "Ignore"
+      "panel": {
+        "invite": "Invite players",
+        "insecure": "Switch to HTTPS",
+        "noUser": "Create the Companion user",
+        "phone": "Link your phone",
+        "request": "Link request",
+        "problem": "Check the app link"
       },
       "status": {
-        "userExists": "Companion user",
-        "userOnline": "Companion connected",
-        "link": "App link",
-        "linkLive": "Live",
-        "linkIdle": "Waiting",
-        "pairing": "Agent identity",
-        "paired": "Paired",
-        "notPaired": "Not paired",
-        "linkedHint": "Linked — the app is connected to this world.",
-        "pendingPairing": "Pairing request",
-        "pendingValue": "from {name} · {fingerprint}",
-        "pairedAs": "Paired · {fingerprint} · {name}",
-        "replySigning": "Reply signing",
-        "signingActive": "Active",
-        "signingUnavailable": "Unavailable in this browser",
-        "signingKeyMismatch": "Key mismatch — the app paired with another browser",
-        "signingWorldMismatch": "The app is linked to a different world",
-        "signingNotEnrolled": "Not enrolled for this browser yet",
-        "signingStandby": "Enrolled — this browser signs whenever it answers",
-        "clockOffset": "Clock offset",
-        "clockOffsetValue": "{seconds} s"
+        "linked": "Linked",
+        "check": "Needs a look",
+        "todo": "To do",
+        "phone": "Waiting for the phone",
+        "request": "Link request",
+        "busy": "In progress"
       },
-      "notify": {
-        "exists": "The {name} user already exists — nothing changed.",
-        "pairingReset": "Agent pairing reset — the next agent connection will re-pair.",
-        "noUser": "Create the Companion user first, then you can reset its password.",
-        "keyStoreFallback": "Table Companion: this browser could not store its signing key securely, so it is kept in browser settings instead. Pairing still works.",
-        "paired": "Table Companion: paired with the app service (key {fingerprint}).",
-        "pairingRequest": "Table Companion: the Foundry user \"{name}\" is asking to pair as the app service (key {fingerprint}). Trust or ignore it in Table Companion setup.",
-        "pairingRefusedOwnsActor": "Table Companion: refused a pairing request from the Foundry user \"{name}\": that user owns an Actor, and the app's service user owns none. A player account cannot pair as the app.",
-        "pairingRefusedOtherPending": "Table Companion: ignored a pairing request from the Foundry user \"{name}\" because the request from \"{pending}\" is still waiting. Trust or ignore that one first in Table Companion setup.",
-        "noSigner": "Table Companion: this browser could not create a signing key, so the app's backend cannot trust this world's replies. Use a current browser over https.",
-        "insecureContext": "Table Companion needs a secure connection (HTTPS, or localhost) and a current browser: this browser cannot check signatures, which plain http blocks, so the app cannot connect. See Table Companion setup.",
-        "procedureFailed": "Table Companion: the app's request \"{procedure}\" failed in this world. The browser console (F12) has the details."
+      "copied": "Copied",
+      "insecure": {
+        "title": "Open Foundry VTT over HTTPS",
+        "text": "The app cannot link over plain HTTP."
       },
-      "password": {
-        "title": "Companion password",
-        "intro": "The {name} user was created. Copy this password into the Table Companion app now — it is shown only once.",
-        "introReset": "{name} has a new password. Copy it into the Table Companion app now — it is shown only once.",
-        "scanHint": "Or scan this with the Table Companion app to pair instantly:",
-        "warning": "Never log in to Foundry as {name} yourself: Foundry allows one session per user, so doing so disconnects the app.",
-        "copy": "Copy password",
-        "copied": "Password copied to clipboard.",
-        "copyManual": "Could not copy automatically — select the password above and copy it manually.",
-        "recover": "Lost it later? Open this setup and use Reset password to generate a new one — no need to delete the user or re-grant permissions."
+      "noUser": {
+        "title": "The Companion user is missing",
+        "text": "The app connects to this world with it.",
+        "create": "Create the Companion user",
+        "getApp": "Get the app"
       },
-      "error": {
-        "gmOnly": "Only a Gamemaster can run Table Companion setup.",
-        "createFailed": "Could not create the Companion user.",
-        "resetFailed": "Could not reset the Companion password."
+      "phone": {
+        "title": "Link your GM phone",
+        "scan": "Scan with the app",
+        "type": "Then type this password",
+        "copy": "Copy",
+        "once": "Shown only once.",
+        "qr": "Link QR code, to scan with the Table Companion app"
+      },
+      "request": {
+        "title": "Is this phone yours?",
+        "from": "It logs in as “{name}”.",
+        "compare": "Your app must show the same code, on its Foundry VTT screen.",
+        "ignore": "Ignore",
+        "trust": "Link"
+      },
+      "problem": {
+        "clock": {
+          "title": "This computer’s clock looks wrong",
+          "text": "Turn on automatic date and time."
+        },
+        "linking": {
+          "title": "Linking…",
+          "text": "Keep this window open for a few seconds."
+        },
+        "otherGm": {
+          "title": "{name} must open this window",
+          "text": "Their browser links the app to this world."
+        },
+        "unlinked": {
+          "title": "The app is not linked yet",
+          "text": "A new password links your phone.",
+          "action": "Link my phone"
+        },
+        "offline": {
+          "title": "The app is disconnected",
+          "text": "Reconnect it from the app, on its Foundry VTT screen."
+        },
+        "world": {
+          "title": "The app is linked to another world",
+          "text": "In the app, link your table to this world."
+        },
+        "repair": {
+          "title": "The app does not recognize this browser",
+          "text": "In the app, on its Foundry VTT screen, tap “Re-pair”."
+        },
+        "enrolling": {
+          "title": "The app is meeting this browser…",
+          "text": "Keep this window open. If it lasts, tap “Re-pair” in the app."
+        },
+        "browser": {
+          "title": "This browser is too old",
+          "text": "Open Foundry VTT in an up-to-date browser."
+        },
+        "silent": {
+          "title": "The app is not answering",
+          "text": "Open your table in the app, then try again.",
+          "action": "Try again"
+        }
+      },
+      "invite": {
+        "title": "Your table is open",
+        "qr": "Invite QR code, to scan with the Table Companion app",
+        "show": "Show to players",
+        "hide": "Hide from {n} players",
+        "hideOne": "Hide from {n} player",
+        "copy": "Copy the code"
+      },
+      "closed": {
+        "title": "Open “{table}” on your phone",
+        "titleUnnamed": "Open your table in the app",
+        "text": "Local Wi-Fi table? Show the QR code from your app."
+      },
+      "join": {
+        "title": "Join",
+        "titleUnnamed": "Join the table",
+        "type": "or type this code in Table Companion"
+      },
+      "unseen": {
+        "one": "The app cannot see {names}’s sheet.",
+        "many": "The app cannot see {count} sheets: {names}.",
+        "showOne": "Make the sheet visible",
+        "showMany": "Make the sheets visible"
       },
       "players": {
         "title": "Players in the app",
@@ -104,39 +153,65 @@
         "inSession": "In session",
         "appOpen": "App open",
         "offline": "Offline",
-        "unknown": "State unknown — no news from the app service for more than 3 minutes."
+        "unknown": "Unknown"
       },
-      "visibility": {
-        "label": "Player characters",
-        "value": "{name} can see {n} of {m}",
-        "unseen": "{name} cannot see: {names}. The app shows a character only once {name} has at least Observer permission on it.",
-        "share": "Share with {name}",
-        "confirmTitle": "Share player characters",
-        "confirm": "Give {name} Observer permission on the player characters it cannot see ({count})? No other actor changes, and no permission is lowered.",
-        "shared": "Player characters shared with {name}: {count}.",
-        "shareFailed": "Could not share the player characters with {name}."
-      },
-      "pendingCompare": "Compare it with the pairing fingerprint shown in Table Companion's Foundry connection screen before you trust it.",
-      "pendingHint": "Only trust this if {name} is the user you linked in the Table Companion app. A player could otherwise pose as the app.",
-      "hint": {
-        "keyMismatch": "Open Foundry from the browser the app paired with, or tap Re-pair in the Table Companion app, then click Refresh here.",
-        "keyNotEnrolled": "This browser enrolls its reply key while this setup is open; this line updates within a few seconds. If it stays, tap Re-pair in the Table Companion app.",
-        "insecureContext": "Table Companion needs a secure connection (HTTPS, or localhost) and a current browser: this browser cannot check signatures, which plain http blocks, so the app cannot pair or connect.",
-        "worldMismatch": "Relink the app to this world, or switch Foundry back to the world it was linked to.",
-        "noSigner": "This browser could not create a signing key, so the backend drops this world's replies and Knight provisioning is off. Use a current browser over https.",
-        "clockOffset": "This computer's clock and the app service's differ by more than 45 seconds; past 90 seconds every message is dropped. Set the clock to update automatically on both."
+      "settings": {
+        "title": "Link settings",
+        "user": "User",
+        "userOnline": "{name}, connected",
+        "userOffline": "{name}, offline",
+        "userMissing": "Missing",
+        "link": "App service",
+        "linkLive": "Active",
+        "linkIdle": "No answer",
+        "fingerprint": "Link fingerprint",
+        "browser": "This browser",
+        "browserKey": {
+          "known": "Recognized",
+          "unknown": "Not recognized",
+          "unable": "Cannot sign its replies",
+          "standby": "Another GM’s browser answers"
+        },
+        "world": "World",
+        "worldOther": "The app follows another one",
+        "clock": "Clock offset",
+        "seconds": "{seconds} s",
+        "sheets": "Sheets the app sees",
+        "sheetsValue": "{n} of {m}",
+        "version": "Version",
+        "newPassword": "New password",
+        "resetLink": "Reset the link",
+        "warning": "Never log in to Foundry VTT as {name} yourself: it would disconnect the app."
       },
       "confirm": {
-        "resetPasswordTitle": "Reset the password?",
-        "resetPassword": "{name} gets a new password and the current one stops working: the app cannot connect to this world until you enter the new password in it, or scan the new QR code.",
-        "resetPairingTitle": "Reset pairing?",
-        "resetPairing": "This world forgets the app's backend and this browser gets a new reply key. The app must pair again: keep this setup open while it reconnects, and tap Re-pair in the Table Companion app if this setup asks for it."
+        "password": {
+          "title": "New password?",
+          "text": "The current password of {name} stops working: you will have to type the new one in the app.",
+          "yes": "New password"
+        },
+        "link": {
+          "title": "Reset the link?",
+          "text": "This world forgets the app, which must link again. Keep the window open while it does; if it asks for it, tap “Re-pair” in the app.",
+          "yes": "Reset the link"
+        }
       },
-      "firstRun": {
-        "title": "Table Companion",
-        "body": "Table Companion is not linked to this world yet. Open the setup to create the Companion user and pair the app.",
-        "open": "Open setup",
-        "later": "Not now"
+      "error": {
+        "gmOnly": "Only a Gamemaster can open Table Companion setup.",
+        "createFailed": "Could not create the Companion user.",
+        "resetFailed": "Could not change the Companion password.",
+        "shareFailed": "Could not make the sheets visible to the app.",
+        "copy": "Could not copy: select the text and copy it by hand.",
+        "noPlayers": "No player is connected to this world."
+      },
+      "notify": {
+        "keyStoreFallback": "Table Companion: this browser could not store its signing key securely, so it is kept in browser settings instead. Pairing still works.",
+        "paired": "Table Companion: the app is linked to this world.",
+        "pairingRequest": "Table Companion: a phone is asking to link, as the Foundry VTT user \"{name}\". Answer in the Table Companion window.",
+        "pairingRefusedOwnsActor": "Table Companion: refused a pairing request from the Foundry VTT user \"{name}\": that user owns an Actor, and the app's service user owns none. A player account cannot pair as the app.",
+        "pairingRefusedOtherPending": "Table Companion: ignored a pairing request from the Foundry VTT user \"{name}\" because the request from \"{pending}\" is still waiting. Link or ignore that one first in the Table Companion window.",
+        "noSigner": "Table Companion: this browser cannot sign its replies, so the app ignores them. Use an up-to-date browser over HTTPS.",
+        "insecureContext": "Table Companion needs HTTPS and an up-to-date browser to link the app. See the Table Companion window.",
+        "procedureFailed": "Table Companion: the app's request \"{procedure}\" failed in this world. The browser console (F12) has the details."
       }
     }
   }

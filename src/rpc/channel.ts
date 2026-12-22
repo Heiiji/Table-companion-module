@@ -22,6 +22,7 @@ import {
   DISPLAY_TAG,
   DROP_WARN_INTERVAL_MS,
   ENVELOPE_VERSION,
+  INVITE_TAG,
   KEY_ENROLL_EVENT,
   REPLAY_WINDOW_MS,
   REQUEST_TIMEOUT_MS,
@@ -144,7 +145,7 @@ export class Channel {
   // a rogue agent cannot silently claim an unpaired world.
   private pairingWindowOpen = false;
   // A pairing request from a user other than the module-created service user,
-  // held until the GM clicks Trust or Ignore in the setup dialog.
+  // held until the GM clicks Link or Ignore in the setup window.
   private pending: (PendingPairing & { pubKey: string }) | null = null;
   /** Pairing refusals already toasted (`reason:userId`), so a backend that
    * re-sends its hello does not repeat the notice every few seconds. */
@@ -213,7 +214,7 @@ export class Channel {
   }
 
   /** Ask the backend to enroll this browser's reply key for this Gamemaster
-   * user. Sent while the setup dialog is open (on opening, and on each backend
+   * user. Sent while the setup window is open (on opening, and on each backend
    * hello) and, as "replace", right after « Reset pairing »: the dialog is the
    * explicit « this browser pairs now » moment, on any GM browser, responder or
    * not, so whichever of them answers later signs replies the backend accepts.
@@ -312,7 +313,7 @@ export class Channel {
   }
 
   /** The procedures withheld on this runtime with their reason, for the
-   * handshake and the setup panel — undefined (the field omitted) when nothing
+   * handshake and the setup window — undefined (the field omitted) when nothing
    * is withheld. */
   withheldProcedures(): Record<string, string> | undefined {
     const withheld = this.registry.unsupported();
@@ -468,7 +469,7 @@ export class Channel {
     await setPairedAgentUserId(userId);
     const fp = await fingerprint(pubKey);
     log.info(`paired agent signing key (${fp}) for user ${userId}`);
-    notify("info", localize("setup.notify.paired", { fingerprint: fp }));
+    notify("info", localize("setup.notify.paired"));
   }
 
   /** Forget the pinned agent key and user so the next agent contact re-pairs
@@ -618,14 +619,19 @@ export class Channel {
   /** Verify that `raw` is a signed envelope from the paired agent, sent by the
    * Foundry user it was signed for and for this world, returning the parsed
    * envelope on success or null (drop) otherwise. Pairing happens here too: only
-   * the elected responder with the setup dialog open ever pins a new key. */
+   * the elected responder with the setup window open ever pins a new key. */
   private async verifiedAgentEnvelope(
     raw: unknown,
     sender: string,
   ): Promise<Envelope | null> {
-    // A projector frame shares this socket by design (see display.ts); it is
-    // not agent traffic, and logging it as a drop would fire on every client.
-    if (typeof raw === "object" && raw !== null && DISPLAY_TAG in raw) {
+    // Projector and invite frames share this socket by design (see display.ts
+    // and inviteShare.ts); they are not agent traffic, and logging one as a drop
+    // would fire on every client.
+    if (
+      typeof raw === "object" &&
+      raw !== null &&
+      (DISPLAY_TAG in raw || INVITE_TAG in raw)
+    ) {
       return null;
     }
     const signed = parseSignedMessage(raw);
@@ -672,7 +678,7 @@ export class Channel {
       return null;
     }
 
-    // Clock offset, for the setup panel: a drifted clock drops everything below
+    // Clock offset, for the setup window: a drifted clock drops everything below
     // with only a console line. Sampled from the backend's own user only (the
     // paired one, else the service user this module created), so a player
     // cannot paint a bogus offset; the body is not verified yet.
@@ -709,7 +715,7 @@ export class Channel {
     }
 
     // Not yet paired. Pairing is gated to the explicit pairing window: a GM must
-    // have the setup dialog open. Outside it, a validly-signed envelope from an
+    // have the setup window open. Outside it, a validly-signed envelope from an
     // unknown agent is dropped — never silently pinned.
     if (!isResponder() || !env.peer.pubKey) return null;
     if (!this.pairingWindowOpen) {
@@ -747,7 +753,7 @@ export class Channel {
       this.noticeOnce("OtherPending", sender, user.name ?? sender);
       return null;
     }
-    // Any other user is held until the GM decides in the setup dialog.
+    // Any other user is held until the GM decides in the setup window.
     const fp = await fingerprint(env.peer.pubKey);
     const isNew =
       this.pending?.userId !== sender ||
@@ -763,7 +769,6 @@ export class Channel {
         "warn",
         localize("setup.notify.pairingRequest", {
           name: user.name ?? sender,
-          fingerprint: fp,
         }),
       );
     }

@@ -25,12 +25,14 @@ import {
   type SignerStorage,
 } from "./rpc/responseSigning.js";
 import { appPresence } from "./setup/appPresence.js";
+import { tableInvite } from "./setup/invite.js";
 import { startPresenceWatcher } from "./setup/presence.js";
 import { startChatMarks } from "./ui/chatMarks.js";
 import { registerWelcomeLantern, welcomeOnReady } from "./ui/welcomeLantern.js";
 import { startKnightRollCards } from "./ui/knightRollCard.js";
 import { startKnightAttackFollowUps } from "./procedures/knightAttackFollowUps.js";
-import { offerSetupIfNeeded, openSetupApp } from "./ui/SetupApp.js";
+import { startInviteListener } from "./ui/inviteShare.js";
+import { openSetupApp, startSetup } from "./ui/SetupApp.js";
 import { indexedDbKeyStore, responseKeyRecord } from "./util/keyStore.js";
 import { localize, log } from "./util/log.js";
 
@@ -190,7 +192,7 @@ Hooks.once("ready", () => {
   void checkSignatureSupport().then((support) => {
     if (support !== "ok") {
       // The channel stays up (election, hello, presence need no crypto); the
-      // setup panel names the cause instead of a silent "Waiting".
+      // setup window names the cause instead of a silent wait.
       log.error(`cannot verify the backend's signatures here (${support})`);
       if (game.user?.isGM)
         ui.notifications?.error(localize("setup.notify.insecureContext"));
@@ -198,18 +200,22 @@ Hooks.once("ready", () => {
     }
     if (channel && game.user?.isGM) void initResponseSigner(channel);
   });
-  // Who has the Table Companion app open, for the setup panel. The backend
-  // sends this to Gamemasters only.
-  if (channel && game.user?.isGM) channel.onEvent(appPresence.onEvent);
-  // A Gamemaster on a world not linked yet is offered the setup, once.
-  if (channel && game.user?.isGM) void offerSetupIfNeeded(channel);
+  // Every client: the table's invite, when a Gamemaster shows it.
+  startInviteListener();
+  if (channel && game.user?.isGM) {
+    // Who has the app open, and the linked table's invite. The backend sends
+    // both to Gamemasters only.
+    channel.onEvent(appPresence.onEvent);
+    channel.onEvent(tableInvite.onEvent);
+    startSetup(channel);
+  }
   // Load the readable compendium indexes in the background, so the first
   // search of the session does not load them all against its deadline.
   scheduleCompendiumWarmup();
 });
 
 /** Register the setup launcher as a settings menu. The menu's `type` is a minimal
- * ApplicationV2 whose render just opens our DialogV2 setup panel and returns, so
+ * ApplicationV2 whose render just opens our setup window and returns, so
  * the button behaves as a launcher. Defined here (not at import) because the
  * `foundry` global only exists once `init` runs. Never throws into init — the
  * public-API openSetup() is the fallback. */

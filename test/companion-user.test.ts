@@ -5,7 +5,11 @@ import {
   findCompanionUser,
   resetCompanionPassword,
 } from "../src/setup/companion-user.js";
-import { MODULE_ID, SETTING_COMPANION_ANCHOR } from "../src/constants.js";
+import {
+  MODULE_ID,
+  SETTING_AGENT_USER,
+  SETTING_COMPANION_ANCHOR,
+} from "../src/constants.js";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -73,6 +77,18 @@ describe("companion-user least-privilege creation", () => {
     // The module flag makes the user findable after a rename.
     expect(data.flags[MODULE_ID]).toEqual({ companion: true });
     expect(data.password).toBe(result.password);
+  });
+
+  it("lets a new user take the place of a paired one that was deleted", async () => {
+    stubFoundry();
+    const set = vi.fn(async () => {});
+    Object.assign(game.settings!, {
+      get: (_: string, key: string) =>
+        key === SETTING_AGENT_USER ? "u-deleted" : "",
+      set,
+    });
+    await ensureCompanionUser();
+    expect(set).toHaveBeenCalledWith(MODULE_ID, SETTING_AGENT_USER, "");
   });
 
   it("returns the existing user untouched (no create, no password reset)", async () => {

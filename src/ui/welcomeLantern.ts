@@ -17,6 +17,7 @@ import { isResponder, responderGM } from "../setup/election.js";
 import { isServiceUserId, pairedAgentUserId } from "../setup/identity.js";
 import { escapeHtml } from "../util/html.js";
 import { localize, log } from "../util/log.js";
+import { siteUrl } from "./links.js";
 import { openSetupApp } from "./SetupApp.js";
 
 const MODE = "welcomeMode";
@@ -38,10 +39,9 @@ function greetingHtml(): string {
   const greeting = ["knight", "pf2e", "dnd5e"].includes(system)
     ? system
     : "other";
-  const path = game.i18n?.lang?.split("-")[0] === "fr" ? "fr/beta/" : "beta/";
   return (
     `<p class="tca-lantern-greeting">${escapeHtml(localize(`welcome.greeting.${greeting}`))}</p>` +
-    `<a class="tca-lantern-link" href="https://tablecompanion.app/${path}" target="_blank" rel="noopener noreferrer">${escapeHtml(localize("welcome.link"))} <span aria-hidden="true">↗</span></a>`
+    `<a class="tca-lantern-link" href="${siteUrl("beta/")}" target="_blank" rel="noopener noreferrer">${escapeHtml(localize("welcome.link"))} <span aria-hidden="true">↗</span></a>`
   );
 }
 
