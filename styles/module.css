@@ -295,6 +295,11 @@
   min-height: 44px;
 }
 
+.tca-body .tca-hide {
+  display: flex;
+  padding: 0 20px 24px;
+}
+
 .tca-body .tca-qr {
   display: block;
   width: 240px;

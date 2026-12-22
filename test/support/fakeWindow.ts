@@ -62,6 +62,12 @@ export class FakeAppV2 {
   body = new FakeBody();
   live = { textContent: "" };
   closed = false;
+  position = { left: 100, top: 100 };
+  /** The lowest place its height leaves on screen. */
+  maxTop = 500;
+  setPosition(place: { left: number; top: number }): void {
+    this.position = { ...place, top: Math.min(place.top, this.maxTop) };
+  }
   bringToFront = vi.fn();
   focus = vi.fn();
   private onClick?: (event: unknown) => void;

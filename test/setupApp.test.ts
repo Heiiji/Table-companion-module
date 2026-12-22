@@ -278,6 +278,23 @@ describe("the setup window", () => {
     expect(win().html).not.toContain(password);
   });
 
+  it("goes from the missing user straight to its password", async () => {
+    users.splice(1, 1);
+    SetupApp.startSetup(channel);
+    await settle();
+    const create = vi.mocked(User.create).getMockImplementation()!;
+    vi.mocked(User.create).mockImplementation(async (...args) => {
+      const created = await create(...args);
+      hooks.createUser.forEach((fn) => fn(created)); // before it resolves
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return created;
+    });
+    win().click("create");
+    await vi.advanceTimersByTimeAsync(30);
+    expect(main()).toContain("setup.phone.title");
+    expect(win().body.writes).toBe(1);
+  });
+
   it("takes the password off the screen once the phone logged in", async () => {
     SetupApp.startSetup(channel);
     await open();
@@ -462,6 +479,22 @@ describe("the invite", () => {
     );
   });
 
+  it("can still be hidden when the link drops", async () => {
+    fire("table.invite", INVITE);
+    await open();
+    expect(main()).toContain("setup.invite.show");
+    await click("share");
+    companion.active = false;
+    await open();
+    expect(main()).toContain("setup.problem.offline.title");
+    expect(main()).toContain("setup.invite.hideOne(1)");
+    // The agent being away is no reason to take it from the players.
+    expect(emit).toHaveBeenCalledTimes(1);
+    await click("share");
+    expect(emit.mock.lastCall![1]).toEqual({ tcaInvite: "hide" });
+    expect(main()).not.toContain("setup.invite");
+  });
+
   it("counts no player once they all left", async () => {
     fire("table.invite", INVITE);
     await open();
@@ -535,6 +568,23 @@ describe("the invite", () => {
 });
 
 describe("the live refresh", () => {
+  it("puts a window that had to move back in its place, unless it was moved", async () => {
+    SetupApp.startSetup(channel);
+    await open();
+    const repaint = async () => {
+      companion.active = !companion.active;
+      await vi.advanceTimersByTimeAsync(4000);
+      return win().position.top;
+    };
+    win().maxTop = 10; // it grew
+    expect(await repaint()).toBe(10);
+    expect(await repaint()).toBe(10);
+    win().maxTop = 500;
+    expect(await repaint()).toBe(100);
+    win().position.top = 40;
+    expect(await repaint()).toBe(40);
+  });
+
   it("writes only what changed, and keeps the settings open", async () => {
     SetupApp.startSetup(channel);
     await open();

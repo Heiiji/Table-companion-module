@@ -66,6 +66,8 @@ let flashTimer: ReturnType<typeof setTimeout> | undefined;
 let flash: SetupView["flash"] = null;
 // One action at a time: a second click on « Create » must not make two users.
 let busy = false;
+// The user exists before its password is known here: no state is right then.
+let creating = false;
 let state: SetupState | undefined;
 // The characters the banner names: « make visible » changes these and no other.
 let visibility: ReturnType<typeof companionVisibility> = null;
@@ -200,6 +202,7 @@ async function refresh(channel: Channel): Promise<void> {
   // The only await comes first: everything below reads one moment, so two
   // overlapping refreshes cannot paint an older one last.
   const pairing = await channel.getPairing();
+  if (creating) return; // refreshed at the end of the action
   state = readState(channel, pairing);
   paintButton(state, channel);
   syncInvite(tableInvite.get()?.join ?? null);
@@ -250,11 +253,14 @@ async function newPassword(channel: Channel): Promise<void> {
 }
 
 async function create(): Promise<void> {
+  creating = true;
   try {
     password = (await ensureCompanionUser()).password ?? null;
   } catch (err) {
     log.error("companion setup failed", err);
     ui.notifications?.error(localize("setup.error.createFailed"));
+  } finally {
+    creating = false;
   }
 }
 

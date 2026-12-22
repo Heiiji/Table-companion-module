@@ -24,13 +24,16 @@ import { announce, createWindow, paint, type ModuleWindow } from "./window.js";
 type InviteFrame =
   /** `update`: the invite changed; a player who closed the window keeps it
    * closed. */
-  { kind: "show" | "update"; invite: JoinInvite } | { kind: "hide" };
+  | { kind: "show" | "update"; invite: JoinInvite }
+  | { kind: "hide" }
+  /** A player's browser that just loaded: is an invite on show? */
+  | { kind: "ask" };
 
 /** Parse a raw socket payload as an invite frame, or null. */
 export function parseInviteFrame(raw: unknown): InviteFrame | null {
   if (typeof raw !== "object" || raw === null) return null;
   const kind = (raw as Record<string, unknown>)[INVITE_TAG];
-  if (kind === "hide") return { kind };
+  if (kind === "hide" || kind === "ask") return { kind };
   if (kind !== "show" && kind !== "update") return null;
   const invite = parseJoinInvite(raw);
   return invite && { kind, invite };
@@ -63,6 +66,15 @@ export function showInvite(invite: JoinInvite): boolean {
   sharing = { invite, users };
   send("show", invite, users);
   return true;
+}
+
+/** Answer a player who arrived after the click, and nobody else: they learn only
+ * what every other player is being shown. */
+function answer(senderId: string): void {
+  const user = userById(senderId);
+  if (!sharing || !user || user.isGM || isServiceUserId(senderId)) return;
+  if (!sharing.users.includes(senderId)) sharing.users.push(senderId);
+  send("show", sharing.invite, [senderId]);
 }
 
 /** Close it on every player's screen. The frame carries nothing private. */
@@ -154,13 +166,16 @@ function openWindow(invite: JoinInvite, by: string): void {
   );
 }
 
-/** Every client, at `ready`: apply a Gamemaster's invite frames. */
+/** Every client, at `ready`: apply a Gamemaster's invite frames, and ask for the
+ * one already on show. */
 export function startInviteListener(): void {
   gameSocket()?.on(CHANNEL, (raw, senderId) => {
     const frame = parseInviteFrame(raw);
     if (!frame || typeof senderId !== "string") return;
+    const isGM = foundryGame()?.user?.isGM;
+    if (frame.kind === "ask") return isGM ? answer(senderId) : undefined;
     if (!userById(senderId)?.isGM) return;
-    if (foundryGame()?.user?.isGM) {
+    if (isGM) {
       // Hidden from another Gamemaster's tab: this one shows it no more either.
       if (frame.kind === "hide") sharing = null;
       return;
@@ -177,4 +192,10 @@ export function startInviteListener(): void {
   foundryHooks()?.on("userConnected", (user: UserLike, connected: boolean) => {
     if (!connected && shown && user.id === shown.by) closeWindow();
   });
+  if (foundryGame()?.user?.isGM) return;
+  const gms = (gameUsers()?.contents ?? [])
+    .filter((u) => u.active && u.isGM)
+    .map((u) => u.id ?? "");
+  if (gms.length > 0)
+    gameSocket()?.emit(CHANNEL, { [INVITE_TAG]: "ask" }, { recipients: gms });
 }

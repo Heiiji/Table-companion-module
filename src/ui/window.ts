@@ -78,9 +78,23 @@ export function createWindow(options: WindowOptions): ModuleWindow {
   });
 }
 
-/** A window that grew stays on screen; its place is otherwise kept. */
+/** The place a window has when it fits there, and the one refit() gave it. */
+type Place = { left: number; top: number };
+const places = new WeakMap<ModuleWindow, { home: Place; given: Place }>();
+
+/** Foundry moves a window that grew so that it stays on screen: put it back once
+ * it fits again, unless the user moved it since. */
 function refit(win: ModuleWindow): void {
-  if (!win.minimized) win.setPosition?.({});
+  if (win.minimized || !win.position) return;
+  const { left, top } = win.position;
+  const last = places.get(win);
+  const kept = last?.given.left === left && last.given.top === top;
+  const home = kept ? last.home : { left, top };
+  win.setPosition?.({ ...home });
+  places.set(win, {
+    home,
+    given: { left: win.position.left, top: win.position.top },
+  });
 }
 
 /** Replace a window's content when it changed, keeping the open « settings »

@@ -131,6 +131,16 @@ function playersHtml(players: SetupView["players"]): string {
   return `<ul class="tca-players" aria-label="${t("players.title")}">${rows}</ul>`;
 }
 
+/** « Show to players », or « Hide » while they are shown the invite. */
+const shareButton = (n: number | null) =>
+  button(
+    "share",
+    n === null
+      ? t("invite.show")
+      : t(`invite.${["hideAll", "hideOne"][n] ?? "hide"}`, { n: String(n) }),
+    { cls: n === null ? "tca-primary" : "tca-outline", ico: "fa-display" },
+  );
+
 function mainHtml(state: SetupState, view: SetupView): string {
   switch (state.kind) {
     case "insecure":
@@ -177,7 +187,6 @@ function mainHtml(state: SetupState, view: SetupView): string {
     }
     case "open": {
       const { invite } = state;
-      const n = view.sharedWith;
       return (
         unseenHtml(view.unseen) +
         `<div class="tca-main">` +
@@ -187,18 +196,7 @@ function mainHtml(state: SetupState, view: SetupView): string {
         qrImg(joinLink(invite), localize("setup.invite.qr")) +
         `<div class="tca-code">${escapeHtml(invite.code)}</div>` +
         `<div class="tca-row">` +
-        button(
-          "share",
-          n === null
-            ? t("invite.show")
-            : t(`invite.${["hideAll", "hideOne"][n] ?? "hide"}`, {
-                n: String(n),
-              }),
-          {
-            cls: n === null ? "tca-primary" : "tca-outline",
-            ico: "fa-display",
-          },
-        ) +
+        shareButton(view.sharedWith) +
         copyButton("copyCode", "invite.copy", view.flash) +
         `</div>${playersHtml(view.players)}</div>`
       );
@@ -253,5 +251,10 @@ function detailsHtml(state: SetupState, view: SetupView): string {
 /** The whole content of the window. PURE; every string from the world or the
  * app is escaped here. */
 export function setupHtml(state: SetupState, view: SetupView): string {
-  return mainHtml(state, view) + detailsHtml(state, view);
+  // The players still have the invite on screen when the link drops.
+  const hide =
+    state.kind !== "open" && view.sharedWith !== null
+      ? `<div class="tca-hide">${shareButton(view.sharedWith)}</div>`
+      : "";
+  return mainHtml(state, view) + hide + detailsHtml(state, view);
 }

@@ -215,6 +215,7 @@ type ApplicationV2Class = new (options?: unknown) => {
   close(): Promise<unknown>;
   bringToFront?(): void;
   minimized?: boolean;
+  position?: { left: number; top: number };
   /** Merges into the current position and keeps the window on screen. */
   setPosition?(position: object): unknown;
 };

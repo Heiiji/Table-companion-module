@@ -100,6 +100,63 @@ describe("the Gamemaster's side", () => {
   });
 });
 
+describe("a player who arrives while the invite is shown", () => {
+  const ASK = { tcaInvite: "ask" };
+
+  it("asks the connected Gamemasters, and nothing else", async () => {
+    await as("ann");
+    expect(emit.mock.calls).toEqual([
+      [CHANNEL, ASK, { recipients: ["gm", "gm2"] }],
+    ]);
+    await as("gm");
+    expect(emit).not.toHaveBeenCalled();
+  });
+
+  it("is shown it, alone, and counted", async () => {
+    await as("gm");
+    share.showInvite(INVITE);
+    emit.mockClear();
+    users.find((u) => u.id === "zoe")!.active = true;
+    deliver({ ...ASK, sender: "bob" }, "zoe");
+    expect(emit.mock.calls).toEqual([[CHANNEL, SHOW, { recipients: ["zoe"] }]]);
+    expect(share.sharedWith()).toBe(3);
+    // Counted once, whatever they ask: a page that was reloading.
+    deliver(ASK, "zoe");
+    expect(share.sharedWith()).toBe(3);
+    // And followed from then on.
+    share.syncInvite({ ...INVITE, code: "AAAAAA" });
+    expect(emit.mock.lastCall![2]).toEqual({
+      recipients: ["ann", "bob", "zoe"],
+    });
+  });
+
+  it("gets no answer when nothing is shown, or no longer", async () => {
+    await as("gm");
+    deliver(ASK, "ann");
+    share.showInvite(INVITE);
+    share.hideInvite();
+    emit.mockClear();
+    deliver(ASK, "ann");
+    expect(emit).not.toHaveBeenCalled();
+    expect(share.sharedWith()).toBeNull();
+  });
+
+  it("is the only one answered", async () => {
+    await as("gm");
+    share.showInvite(INVITE);
+    emit.mockClear();
+    for (const sender of ["gm2", "bridge", "nobody", "", undefined])
+      deliver(ASK, sender);
+    expect(emit).not.toHaveBeenCalled();
+    // A player's browser answers nobody.
+    await as("ann");
+    emit.mockClear();
+    deliver(ASK, "bob");
+    expect(emit).not.toHaveBeenCalled();
+    expect(FakeAppV2.instances).toHaveLength(0);
+  });
+});
+
 describe("a player's side", () => {
   beforeEach(() => as("ann"));
   const windows = () => FakeAppV2.instances;
