@@ -29,7 +29,6 @@ const state = (facts: Partial<SetupFacts>) => setupState({ ...FINE, ...facts });
 // row below it, must still give that row's state.
 const ORDER: [string, Partial<SetupFacts>][] = [
   ["insecure", { support: "insecure-context" }],
-  ["noUser", { hasUser: false }],
   ["phone", { password: "pw" }],
   ["request", { pending: { userName: "Bridge", fingerprint: "ab:cd" } }],
   ["problem", { pairingIssue: "world_mismatch" }],
@@ -63,6 +62,12 @@ describe("setupState", () => {
     ["otherGm", { lastHeardAt: NOW - 180_000, otherGm: "Alex" }],
   ] as [string, Partial<SetupFacts>][])("names the problem: %s", (p, facts) => {
     expect(state(facts)).toMatchObject({ kind: "problem", problem: p });
+  });
+
+  it("asks for the Companion user, unless another user asks to link", () => {
+    const pending = { userName: "Bridge", fingerprint: "ab:cd" };
+    expect(state({ hasUser: false, password: "pw" }).kind).toBe("noUser");
+    expect(state({ hasUser: false, pending }).kind).toBe("request");
   });
 
   it("names the Gamemaster whose browser must do it", () => {

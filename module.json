@@ -1,7 +1,7 @@
 {
   "id": "table-companion",
   "title": "Table Companion",
-  "description": "Optional companion module for the Table Companion mobile apps. Adds one-click setup of the Companion service user, a live link-status panel, and a versioned RPC channel the Table Companion agent uses to unlock higher-fidelity features. Everything in Table Companion works without this module \u2014 it only makes things smoother and richer.",
+  "description": "Link your world to the Table Companion app for phones and tablets, and invite your players with a QR code. Optional: the app also works without it.",
   "version": "0.35.0",
   "authors": [
     {
@@ -12,12 +12,8 @@
     "minimum": "13",
     "verified": "14"
   },
-  "esmodules": [
-    "module.js"
-  ],
-  "styles": [
-    "module.css"
-  ],
+  "esmodules": ["module.js"],
+  "styles": ["module.css"],
   "languages": [
     {
       "lang": "en",

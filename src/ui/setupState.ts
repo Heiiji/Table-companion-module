@@ -59,8 +59,11 @@ export type SetupState =
 export function setupState(f: SetupFacts): SetupState {
   if (f.support === "insecure-context") return { kind: "insecure" };
   if (f.support !== "ok") return { kind: "problem", problem: "browser" };
-  if (!f.hasUser) return { kind: "noUser" };
-  if (f.password !== null) return { kind: "phone", password: f.password };
+  // The app may log in as a user the GM made by hand: then only its request
+  // needs an answer.
+  if (!f.hasUser && !f.pending) return { kind: "noUser" };
+  if (f.hasUser && f.password !== null)
+    return { kind: "phone", password: f.password };
   if (f.pending) return { kind: "request", ...f.pending };
   const problem = linkProblem(f);
   if (problem === "otherGm")
