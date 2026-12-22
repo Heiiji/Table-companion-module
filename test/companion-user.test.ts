@@ -88,7 +88,11 @@ describe("companion-user least-privilege creation", () => {
       set,
     });
     await ensureCompanionUser();
-    expect(set).toHaveBeenCalledWith(MODULE_ID, SETTING_AGENT_USER, "");
+    expect(set).toHaveBeenCalledWith(
+      MODULE_ID,
+      SETTING_AGENT_USER,
+      "u-created",
+    );
   });
 
   it("returns the existing user untouched (no create, no password reset)", async () => {

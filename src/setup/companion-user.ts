@@ -102,9 +102,10 @@ export async function ensureCompanionUser(): Promise<CompanionResult> {
   // is trusted without an extra click (see channel.ts).
   await setCompanionAnchorId(created.id);
   // A paired user that no longer exists (deleted after the link) would keep the
-  // channel closed to the new one. Its pinned key stays: the next envelope that
-  // verifies against it names the new user (see channel.ts).
-  if (pairedAgentUserId()) await setPairedAgentUserId("");
+  // channel closed to the new one, which takes its place under the pinned key.
+  // Never "": the channel would then adopt the first user who sends an envelope
+  // signed by that key.
+  if (pairedAgentUserId()) await setPairedAgentUserId(created.id);
   return { userId: created.id, password, existed: false };
 }
 

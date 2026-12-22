@@ -34,14 +34,17 @@ describe("translations", () => {
     for (const [key, text] of Object.entries(fr)) {
       // A no-break space before : ; ? ! and inside « », never a plain or a
       // narrow one; the typographic apostrophe.
-      expect(text, key).not.toMatch(/[^ ][:;?!]|«[^ ]|[^ ]»/);
+      expect(text, key).not.toMatch(/[^ ](?:[;?!]|:(?!\/\/))|«[^ ]|[^ ]»/);
       expect(text, key).not.toContain("'");
     }
   });
 
-  it("always name the product Foundry VTT", () => {
+  it("always name the product Foundry VTT, but in the app's own button", () => {
     for (const [key, text] of [...Object.entries(en), ...Object.entries(fr)])
-      expect(text, key).not.toMatch(/Foundry(?!\sVTT)/);
+      expect(
+        text.replace(/Manage the Foundry\slink|Gérer la liaison Foundry/, ""),
+        key,
+      ).not.toMatch(/Foundry(?!\sVTT)/);
   });
 
   it("have every key the setup window names, and none without a use", () => {

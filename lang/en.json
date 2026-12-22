@@ -56,7 +56,7 @@
       "copied": "Copied",
       "insecure": {
         "title": "Open Foundry VTT over HTTPS",
-        "text": "The app cannot link over plain HTTP."
+        "text": "Your world’s address must start with “https://”. On the computer that hosts Foundry VTT, “http://localhost” works too."
       },
       "noUser": {
         "title": "The Companion user is missing",
@@ -66,16 +66,17 @@
       },
       "phone": {
         "title": "Link your GM phone",
-        "scan": "Scan with the app",
-        "type": "Then type this password",
+        "scan": "Scan with your phone’s camera",
+        "type": "Type this password",
         "copy": "Copy",
         "once": "Shown only once.",
-        "qr": "Link QR code, to scan with the Table Companion app"
+        "qr": "Link QR code, to scan with your phone’s camera",
+        "open": "In your table: Settings › Manage the Foundry link"
       },
       "request": {
         "title": "Is this phone yours?",
         "from": "It logs in as “{name}”.",
-        "compare": "Your app must show the same code, on its Foundry VTT screen.",
+        "compare": "Does your app show this code in Manage the Foundry link? Click “Link”. If not, “Ignore”.",
         "ignore": "Ignore",
         "trust": "Link"
       },
@@ -86,7 +87,7 @@
         },
         "linking": {
           "title": "Linking…",
-          "text": "Keep this window open for a few seconds."
+          "text": "Keep this window open. If nothing changes, open your table in the app."
         },
         "otherGm": {
           "title": "{name} must open this window",
@@ -99,19 +100,19 @@
         },
         "offline": {
           "title": "The app is disconnected",
-          "text": "Reconnect it from the app, on its Foundry VTT screen."
+          "text": "Open your table in the app. If nothing changes, create a new password."
         },
         "world": {
           "title": "The app is linked to another world",
-          "text": "In the app, link your table to this world."
+          "text": "Create a password, then link your table to this world in the app."
         },
         "repair": {
           "title": "The app does not recognize this browser",
-          "text": "In the app, on its Foundry VTT screen, tap “Re-pair”."
+          "text": "In your table, tap Settings › Manage the Foundry link › Re-pair."
         },
         "enrolling": {
           "title": "The app is meeting this browser…",
-          "text": "Keep this window open. If it lasts, tap “Re-pair” in the app."
+          "text": "Keep this window open. If nothing changes, tap Settings › Manage the Foundry link › Re-pair in your table."
         },
         "browser": {
           "title": "This browser is too old",
@@ -120,7 +121,8 @@
         "silent": {
           "title": "The app is not answering",
           "text": "Open your table in the app, then try again.",
-          "action": "Try again"
+          "action": "Try again",
+          "sent": "Request sent…"
         }
       },
       "invite": {
@@ -129,12 +131,13 @@
         "show": "Show to players",
         "hide": "Hide from {n} players",
         "hideOne": "Hide from {n} player",
-        "copy": "Copy the code"
+        "copy": "Copy the code",
+        "hideAll": "Hide from players"
       },
       "closed": {
         "title": "Open “{table}” on your phone",
         "titleUnnamed": "Open your table in the app",
-        "text": "Local Wi-Fi table? Show the QR code from your app."
+        "text": "The invite will show up here. Local Wi‑Fi table? Its QR code is in the app."
       },
       "join": {
         "title": "Join",
@@ -191,7 +194,7 @@
         },
         "link": {
           "title": "Reset the link?",
-          "text": "This world forgets the app, which must link again. Keep the window open while it does; if it asks for it, tap “Re-pair” in the app.",
+          "text": "This world forgets the app, which must link again. Keep the window open while it does. If nothing changes, tap Settings › Manage the Foundry link › Re-pair in your table.",
           "yes": "Reset the link"
         }
       },
@@ -212,6 +215,10 @@
         "noSigner": "Table Companion: this browser cannot sign its replies, so the app ignores them. Use an up-to-date browser over HTTPS.",
         "insecureContext": "Table Companion needs HTTPS and an up-to-date browser to link the app. See the Table Companion window.",
         "procedureFailed": "Table Companion: the app's request \"{procedure}\" failed in this world. The browser console (F12) has the details."
+      },
+      "unknown": {
+        "title": "Invite from the app",
+        "text": "Open your table: its QR code is in the app."
       }
     }
   }

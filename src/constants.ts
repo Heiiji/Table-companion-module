@@ -24,15 +24,20 @@ export const INVITE_TAG = "tcaInvite";
  * the envelope shape; additive fields/procedures must NOT bump it. */
 export const ENVELOPE_VERSION = 1;
 
-/** How recent a `hello` from the agent must be for the link to read "live". */
-export const LINK_STALE_MS = 90_000;
+/** How recent the last verified word of the agent must be for the link to read
+ * "live". */
+export const LINK_STALE_MS = 180_000;
+
+/** The agent announces itself only when it connects: once it has been quiet this
+ * long, the responder says hello and its answer proves the link. */
+export const LINK_CHECK_MS = 75_000;
 
 /** Anti-replay: reject any signed envelope whose `ts` is outside ±this window
  * from now. Foundry relays every `module.*` emission to all sessions, so a
  * malicious player could otherwise capture a signed agent envelope and replay it
- * verbatim (the signature still verifies). Reusing the link-stale window keeps a
- * single notion of "recent." Requires the agent to stamp a fresh `ts`. */
-export const REPLAY_WINDOW_MS = LINK_STALE_MS;
+ * verbatim (the signature still verifies). Requires the agent to stamp a
+ * fresh `ts`. */
+export const REPLAY_WINDOW_MS = 90_000;
 
 /** Half the freshness window: past this clock offset between the backend and
  * this browser, setup says so (beyond REPLAY_WINDOW_MS every envelope is

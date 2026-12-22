@@ -1,5 +1,7 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Channel, claimRequest } from "../src/rpc/channel.js";
+import { ensureCompanionUser } from "../src/setup/companion-user.js";
+import { setupState } from "../src/ui/setupState.js";
 import { ProcedureRegistry } from "../src/rpc/registry.js";
 import { registerBuiltinProcedures } from "../src/procedures/index.js";
 import { RpcError } from "../src/rpc/errors.js";
@@ -448,6 +450,78 @@ describe("Channel.onMessage", () => {
     channel.ignorePendingPairing();
     expect((await channel.getPairing()).pending).toBeNull();
     expect(setSpy).not.toHaveBeenCalled();
+  });
+
+  it("keeps an ignored request away until the GM links a phone", async () => {
+    stubGame({ pinned: "", responder: true });
+    const warn = vi.fn();
+    vi.stubGlobal("ui", { notifications: { warn } });
+    const channel = startChannel();
+    channel.openPairingWindow();
+    const hello = async () => deliver(await sign(agentEnv("hello", {}, true)));
+    await hello();
+    channel.ignorePendingPairing();
+    await hello();
+    expect(await channel.getPairing()).toMatchObject({
+      pending: null,
+      ignored: true,
+    });
+    expect(warn).toHaveBeenCalledTimes(1);
+    channel.forgetIgnoredPairings();
+    await hello();
+    expect(await channel.getPairing()).toMatchObject({
+      pending: { userId: AGENT_USER },
+      ignored: false,
+    });
+  });
+
+  // One agent key signs for every world and every table: after the Companion
+  // user was deleted and created again, a player's own user, linked through the
+  // same agent, must not take its place.
+  it("hands the link of a deleted Companion user to the new one only", async () => {
+    stubGame({ pinned: agentPubB64, pinnedUser: "deletedUser00001" });
+    vi.stubGlobal("CONST", { USER_ROLES: { PLAYER: 1 } });
+    vi.stubGlobal("User", { create: async () => ({ id: AGENT_USER }) });
+    Object.assign((game as unknown as { users: object }).users, {
+      filter: () => [],
+    });
+    startChannel();
+    await ensureCompanionUser();
+
+    const byPlayer = agentEnv("hello", {}, true);
+    (byPlayer.peer as Fields).userId = PLAYER;
+    await deliver(await sign(byPlayer), PLAYER);
+    expect(emitted("hello.ack")).toHaveLength(0);
+    expect(store[`${MODULE_ID}:${SETTING_AGENT_USER}`]).toBe(AGENT_USER);
+
+    await deliver(await sign(agentEnv("hello", {}, true)));
+    expect(emitted("hello.ack")).toHaveLength(1);
+  });
+
+  it("never leaves a pinned key without its user", async () => {
+    stubGame({ pinned: "", anchor: AGENT_USER });
+    const seen: string[] = [];
+    const record = async (ns: string, key: string, value: unknown) => {
+      store[`${ns}:${key}`] = value;
+      const at = (k: string) => store[`${MODULE_ID}:${k}`];
+      if (at(SETTING_AGENT_KEY) && !at(SETTING_AGENT_USER)) seen.push(key);
+    };
+    Object.assign(game.settings!, { set: record });
+    const channel = startChannel();
+    channel.openPairingWindow();
+    await deliver(await sign(agentEnv("hello", {}, true)));
+    expect((await channel.getPairing()).paired).toBe(true);
+    // A reset whose first write is refused.
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    Object.assign(game.settings!, {
+      set: async (ns: string, key: string, value: unknown) => {
+        if (key === SETTING_AGENT_KEY) throw new Error("refused");
+        await record(ns, key, value);
+      },
+    });
+    await channel.resetPairing();
+    warn.mockRestore();
+    expect(seen).toEqual([]);
   });
 
   it("never pairs with a Gamemaster sender", async () => {
@@ -1659,6 +1733,94 @@ describe("Channel agent events", () => {
       expect(got).toEqual([]);
     } finally {
       warn.mockRestore();
+    }
+  });
+});
+
+// The agent announces itself only when it connects. The window's verdict over a
+// long session, on the real channel.
+describe("link liveness", () => {
+  const verdict = async (channel: Channel, loadedAt: number) => {
+    const status = channel.getStatus();
+    return setupState({
+      now: Date.now(),
+      support: "ok",
+      hasUser: true,
+      online: true,
+      password: null,
+      pending: null,
+      ignored: false,
+      paired: (await channel.getPairing()).paired,
+      otherGm: status.isResponder ? null : "GM0",
+      signs: true,
+      pairingIssue: status.pairingIssue,
+      listsKeys: false,
+      keyEnrolled: null,
+      skewMs: status.lastSkewMs,
+      lastHeardAt: status.lastAgentHelloAt ?? loadedAt,
+      invite: { join: { code: "K7M4QR", tableKey: "k" }, closed: false },
+    });
+  };
+
+  afterEach(() => vi.useRealTimers());
+
+  it("stays open for as long as the agent answers", async () => {
+    vi.useFakeTimers();
+    stubGame({ pinned: agentPubB64 });
+    const channel = startChannel();
+    const loadedAt = Date.now();
+    let answered = 0;
+    for (let s = 0; s < 1200; s += 5) {
+      await vi.advanceTimersByTimeAsync(5000);
+      for (const hello of emitted("hello").slice(answered)) {
+        answered += 1;
+        await deliver(await sign(agentEnv("hello.ack", { id: hello.id })));
+      }
+      expect((await verdict(channel, loadedAt)).kind).toBe("open");
+    }
+    expect(answered).toBeGreaterThan(9);
+    expect(answered).toBeLessThanOrEqual(1200 / 75);
+  });
+
+  it("says a dead agent is silent after three minutes, without a storm", async () => {
+    vi.useFakeTimers();
+    stubGame({ pinned: agentPubB64 });
+    const channel = startChannel();
+    const loadedAt = Date.now();
+    await vi.advanceTimersByTimeAsync(175_000);
+    expect((await verdict(channel, loadedAt)).kind).toBe("open");
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await verdict(channel, loadedAt)).toMatchObject({
+      problem: "silent",
+    });
+    await vi.advanceTimersByTimeAsync(570_000);
+    expect(emitted("hello")).toHaveLength(750 / 75);
+  });
+
+  it("counts any verified envelope as a contact, and no other", async () => {
+    vi.useFakeTimers();
+    stubGame({ pinned: agentPubB64 });
+    const channel = startChannel();
+    await deliver({ sig: "x", body: JSON.stringify(agentEnv("event")) });
+    expect(channel.getStatus().lastAgentHelloAt).toBeNull();
+    await deliver(await sign(agentEnv("event", { proc: "table.invite" })));
+    expect(channel.getStatus().lastAgentHelloAt).toBe(Date.now());
+    // Recently heard: no need to ask.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(emitted("hello")).toHaveLength(0);
+  });
+
+  it("calls nobody on an unpaired world or from another Gamemaster's browser", async () => {
+    vi.useFakeTimers();
+    for (const world of [
+      { pinned: "" },
+      { pinned: agentPubB64, responder: false },
+    ]) {
+      stubGame(world);
+      startChannel();
+      await vi.advanceTimersByTimeAsync(300_000);
+      expect(emitted("hello")).toHaveLength(0);
+      vi.clearAllTimers();
     }
   });
 });

@@ -20,9 +20,11 @@ export interface JoinInvite {
   tableName?: string;
 }
 
-/** The last word of the backend: a joinable invite, or none (`join` null). */
+/** The last word of the backend: a joinable invite, a table that is closed, or
+ * neither (`none`: the backend knows of no table to open). */
 export interface TableInvite {
   join: JoinInvite | null;
+  closed: boolean;
   tableName?: string;
 }
 
@@ -58,10 +60,12 @@ function parseTableInvite(payload: unknown): TableInvite | string {
   if (name === false) return "invalid table name";
   if (status === "open") {
     const join = parseJoinInvite(payload);
-    return join ? { join, tableName: name } : "invalid code or key";
+    return join
+      ? { join, closed: false, tableName: name }
+      : "invalid code or key";
   }
   if (status !== "closed" && status !== "none") return "invalid status";
-  return { join: null, tableName: name };
+  return { join: null, closed: status === "closed", tableName: name };
 }
 
 /** The last valid `table.invite`, in this browser's memory only. Fed by the

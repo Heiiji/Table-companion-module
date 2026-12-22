@@ -55,13 +55,15 @@ const REFRESH_MS = 4000;
 /** How long after loading a silent link is not called a problem yet. */
 const STARTUP_MS = 20_000;
 const COPIED_MS = 1800;
+const SENT_MS = 5000;
 
 // The single window. While it is open a first contact of the app may pair.
 let win: ModuleWindow | undefined;
 // The password just generated: shown until the phone logs in with it or the
 // window closes, and kept nowhere else.
 let password: string | null = null;
-let copied = false;
+let flashTimer: ReturnType<typeof setTimeout> | undefined;
+let flash: SetupView["flash"] = null;
 // One action at a time: a second click on « Create » must not make two users.
 let busy = false;
 let state: SetupState | undefined;
@@ -86,6 +88,7 @@ function readState(channel: Channel, pairing: Pairing): SetupState {
       userName: pairing.pending.userName,
       fingerprint: pairing.pending.fingerprint,
     },
+    ignored: pairing.ignored,
     paired: pairing.paired,
     otherGm: status.isResponder ? null : (responderGM()?.name ?? ""),
     signs: channel.advertisedCapabilities().includes(CAP_RESPONSE_SIG),
@@ -93,7 +96,7 @@ function readState(channel: Channel, pairing: Pairing): SetupState {
     listsKeys: status.enrolledKeys !== null,
     keyEnrolled: channel.replyKeyEnrolled(),
     skewMs: status.lastSkewMs,
-    lastHelloAt: status.lastAgentHelloAt,
+    lastHeardAt: status.lastAgentHelloAt ?? startedAt,
     invite: tableInvite.get(),
   });
 }
@@ -214,7 +217,7 @@ function contentHtml(
     unseen: (visibility?.unseen ?? []).map((a) => a.name || a.id || ""),
     players: players(),
     sharedWith: sharedWith(),
-    copied,
+    flash,
     details: details(channel, pairing),
     canReset: pairing.paired,
   });
@@ -236,9 +239,10 @@ async function confirmReset(kind: "password" | "link"): Promise<boolean> {
   return answer === true;
 }
 
-async function newPassword(): Promise<void> {
+async function newPassword(channel: Channel): Promise<void> {
   try {
     password = await resetCompanionPassword();
+    channel.forgetIgnoredPairings();
   } catch (err) {
     log.error("reset password failed", err);
     ui.notifications?.error(localize("setup.error.resetFailed"));
@@ -264,14 +268,25 @@ async function reveal(): Promise<void> {
   }
 }
 
+/** Say what an action did, on its button, for a moment. */
+function show(
+  channel: Channel,
+  what: NonNullable<SetupView["flash"]>,
+  key: string,
+  ms: number,
+): void {
+  flash = what;
+  if (win) announce(win, localize(key));
+  clearTimeout(flashTimer);
+  flashTimer = setTimeout(() => {
+    flash = null;
+    void refresh(channel);
+  }, ms);
+}
+
 async function copy(channel: Channel, text: string, selector: string) {
   if (!(await copyText(text, win?.element?.querySelector(selector)))) return;
-  copied = true;
-  if (win) announce(win, localize("setup.copied"));
-  setTimeout(() => {
-    copied = false;
-    void refresh(channel);
-  }, COPIED_MS);
+  show(channel, "copied", "setup.copied", COPIED_MS);
 }
 
 async function act(channel: Channel, action: string): Promise<void> {
@@ -279,15 +294,18 @@ async function act(channel: Channel, action: string): Promise<void> {
     case "create":
       return create();
     case "linkPhone":
-      return newPassword();
+      return newPassword(channel);
     case "newPassword":
-      if (await confirmReset("password")) await newPassword();
+    case "replacePassword":
+      if (await confirmReset("password")) await newPassword(channel);
       return;
     case "resetLink":
       if (await confirmReset("link")) await channel.resetPairing();
       return;
     case "retry":
-      return channel.sendHello();
+      if (flash) return;
+      channel.sendHello();
+      return show(channel, "sent", "setup.problem.silent.sent", SENT_MS);
     case "trust":
       return channel.trustPendingPairing();
     case "ignore":
@@ -384,10 +402,10 @@ export function buttonLabel(
   switch (current.kind) {
     case "open":
     case "closed":
+    case "unknown":
       return { key: "invite", alert: false };
     case "problem":
-      return starting &&
-        ["silent", "offline", "browser"].includes(current.problem)
+      return starting && ["offline", "browser"].includes(current.problem)
         ? { key: "invite", alert: false }
         : { key: "problem", alert: true };
     default:

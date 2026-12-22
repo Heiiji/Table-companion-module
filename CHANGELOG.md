@@ -10,6 +10,12 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A new Table Companion window replaces the setup panel: it shows one thing at a time, either what is missing to link the app and how to fix it, or the table's invite (QR code and join code), which the Gamemaster can show on every connected player's screen. A button in Foundry VTT's players panel opens it, and turns gold when something needs attention.
 
+### Fixed
+
+- The link no longer reads as idle a minute and a half after the page loads while the app is still connected.
+- Creating the Companion user again after deleting it restores the link, for that new user only.
+- A link request the Gamemaster ignored no longer comes back until they choose to link a phone, or reload the page.
+
 ## [0.35.0] - 2026-12-21
 
 ### Added

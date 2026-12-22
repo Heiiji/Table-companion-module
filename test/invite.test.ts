@@ -38,16 +38,24 @@ const store = (payload: unknown) => {
 describe("the invite store", () => {
   it("keeps an open invite, its name trimmed", () => {
     const join = { code: CODE, tableKey: KEY, tableName: "Lantern" };
-    expect(store(OPEN).get()).toEqual({ join, tableName: "Lantern" });
+    expect(store(OPEN).get()).toEqual({
+      join,
+      closed: false,
+      tableName: "Lantern",
+    });
   });
 
-  it("keeps only the name when the invite is closed", () => {
+  it("tells a closed table from no table", () => {
     for (const status of ["closed", "none"])
       expect(store({ ...OPEN, status }).get()).toEqual({
         join: null,
+        closed: status === "closed",
         tableName: "Lantern",
       });
-    expect(store({ v: 1, status: "none" }).get()).toEqual({ join: null });
+    expect(store({ v: 1, status: "none" }).get()).toEqual({
+      join: null,
+      closed: false,
+    });
   });
 
   it("treats a blank name as no name", () => {

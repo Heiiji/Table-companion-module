@@ -39,6 +39,14 @@ class FakeBody {
         textContent: /<h2[^>]*>(.*?)<\/h2>/.exec(this.html)?.[1],
         focus: () => this.focused.push("h2"),
       };
+    const text = (pattern: RegExp) => {
+      const textContent = pattern.exec(this.html)?.[1].replace(/<[^>]*>/g, "");
+      return textContent === undefined ? null : { textContent };
+    };
+    if (selector === ".tca-banner p")
+      return text(/<div class="tca-banner"><p>(.*?)<\/p>/);
+    if (selector === "h2 ~ p, h2 ~ ol > li")
+      return text(/<\/h2>.*?<(?:p|li)>(.*?)<\/(?:p|li)>/);
     const key = /^\[data-tca="(\w+)"\]$/.exec(selector)?.[1];
     return key && this.html.includes(`data-tca="${key}"`)
       ? { focus: () => this.focused.push(key) }

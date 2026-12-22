@@ -84,8 +84,9 @@ function refit(win: ModuleWindow): void {
 }
 
 /** Replace a window's content when it changed, keeping the open « settings »
- * block and the keyboard focus. A new heading is announced; the content itself
- * is no live region, or it would be read whole at each change. */
+ * block and the keyboard focus. A new state (its heading and first sentence) and
+ * a new banner are announced; the content itself is no live region, or it would
+ * be read whole at each change. */
 export function paint(win: ModuleWindow, html: string): void {
   const body = win.element?.querySelector<HTMLElement>(".tca-body");
   if (!body || painted.get(win) === html) return;
@@ -95,7 +96,10 @@ export function paint(win: ModuleWindow, html: string): void {
   const focused = active !== null && body.contains(active);
   const key = active?.getAttribute("data-tca");
   const open = body.querySelector("details")?.open ?? false;
-  const before = heading()?.textContent;
+  const text = (selector: string) =>
+    body.querySelector(selector)?.textContent?.trim() ?? "";
+  const title = text("h2");
+  const banner = text(".tca-banner p");
 
   body.innerHTML = html;
   const details = body.querySelector("details");
@@ -105,8 +109,13 @@ export function paint(win: ModuleWindow, html: string): void {
     const same = key && body.querySelector<HTMLElement>(`[data-tca="${key}"]`);
     (same || heading())?.focus({ preventScroll: true });
   }
-  const after = heading()?.textContent ?? "";
-  if (after !== before) announce(win, after);
+  const news = [
+    text(".tca-banner p") === banner ? "" : text(".tca-banner p"),
+    ...(text("h2") === title ? [] : [text("h2"), text("h2 ~ p, h2 ~ ol > li")]),
+  ].filter(Boolean);
+  // A full stop between them, for the voice.
+  if (news.length)
+    announce(win, news.map((s) => s.replace(/[^.?!…]$/, "$&.")).join(" "));
 }
 
 /** Say `text` to a screen reader. */

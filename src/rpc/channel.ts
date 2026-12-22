@@ -24,6 +24,7 @@ import {
   ENVELOPE_VERSION,
   INVITE_TAG,
   KEY_ENROLL_EVENT,
+  LINK_CHECK_MS,
   REPLAY_WINDOW_MS,
   REQUEST_TIMEOUT_MS,
   SEEN_ID_CACHE_MAX,
@@ -71,7 +72,8 @@ const FAILURE_NOTICE_INTERVAL_MS = 30_000;
 /** Snapshot of the agent <-> module link, surfaced to the status UI and the
  * public API. */
 export interface LinkStatus {
-  /** Unix ms of the last `hello` heard from the agent, or null if never. */
+  /** Unix ms of the last verified envelope of any type heard from the agent, or
+   * null if never. */
   lastAgentHelloAt: number | null;
   /** The agent's advertised identity from its last hello, if any. */
   agentPeer: PeerInfo | null;
@@ -100,8 +102,10 @@ export interface Pairing {
   fingerprint: string;
   /** Name of the Foundry user the paired agent sends as, or "". */
   agentUserName: string;
-  /** A pairing request waiting for the GM's Trust / Ignore, or null. */
+  /** A pairing request waiting for the GM's Link / Ignore, or null. */
   pending: PendingPairing | null;
+  /** The GM ignored a request, and has not asked to link since. */
+  ignored: boolean;
 }
 
 /** An agent that asked to pair from a user other than the one this module
@@ -147,12 +151,17 @@ export class Channel {
   // A pairing request from a user other than the module-created service user,
   // held until the GM clicks Link or Ignore in the setup window.
   private pending: (PendingPairing & { pubKey: string }) | null = null;
+  /** The requests the GM ignored (`userId:pubKey`), for this page's life: the
+   * backend repeats its own at each hello. */
+  private readonly ignored = new Set<string>();
   /** Pairing refusals already toasted (`reason:userId`), so a backend that
    * re-sends its hello does not repeat the notice every few seconds. */
   private pairingNotices = new Set<string>();
   // Whether this client was the elected responder at the last check, so a
   // responder change can re-announce the capabilities (see start()).
   private wasResponder = false;
+  // When this client last said hello, answered or not (see checkLink()).
+  private lastHelloSentAt = 0;
 
   // Rate-limited drop diagnostics: last log time per distinct cause.
   private readonly dropWarnAt = new Map<string, number>();
@@ -377,12 +386,26 @@ export class Channel {
     // Foundry fires userConnected on a join and on a leave; there is no
     // userDisconnected hook.
     hooks?.on("userConnected", recheck);
+    setInterval(() => this.checkLink(), LINK_CHECK_MS / 5);
+  }
+
+  /** Say hello to a paired agent that has been quiet for LINK_CHECK_MS, at most
+   * once per LINK_CHECK_MS when nothing answers. The agent's ack goes to every
+   * Gamemaster, so it keeps the others' status current too. */
+  private checkLink(): void {
+    const last = Math.max(
+      this.status.lastAgentHelloAt ?? 0,
+      this.lastHelloSentAt,
+    );
+    if (this.pinnedKey() && Date.now() - last >= LINK_CHECK_MS)
+      this.sendHello();
   }
 
   /** Announce our presence + capabilities to the agent. Only the elected
    * responder speaks for the world. */
   sendHello(): void {
     if (!isResponder()) return;
+    this.lastHelloSentAt = Date.now();
     this.emit(
       makeEnvelope("hello", {
         capabilities: this.advertisedCapabilities(),
@@ -444,6 +467,7 @@ export class Channel {
       fingerprint: key ? await fingerprint(key) : "",
       agentUserName: key ? (userById(pairedAgentUserId())?.name ?? "") : "",
       pending,
+      ignored: this.ignored.size > 0,
     };
   }
 
@@ -458,15 +482,24 @@ export class Channel {
     this.sendHello();
   }
 
-  /** The GM declines the held pairing request. */
+  /** The GM declines the held pairing request: it is not shown again. */
   ignorePendingPairing(): void {
+    if (this.pending)
+      this.ignored.add(`${this.pending.userId}:${this.pending.pubKey}`);
     this.pending = null;
     this.pairingNotices.clear();
   }
 
+  /** The GM links a phone now: a request they ignored may be shown again. */
+  forgetIgnoredPairings(): void {
+    this.ignored.clear();
+  }
+
   private async pin(pubKey: string, userId: string): Promise<void> {
-    await this.setPinnedKey(pubKey);
+    // The user first: a pinned key without one adopts the first user who sends
+    // an envelope signed by it, and one agent key signs for every world.
     await setPairedAgentUserId(userId);
+    await this.setPinnedKey(pubKey);
     const fp = await fingerprint(pubKey);
     log.info(`paired agent signing key (${fp}) for user ${userId}`);
     notify("info", localize("setup.notify.paired"));
@@ -481,8 +514,10 @@ export class Channel {
   async resetPairing(): Promise<void> {
     this.pending = null;
     this.pairingNotices.clear();
+    this.ignored.clear();
     await this.setPinnedKey("");
-    await setPairedAgentUserId("");
+    // Never a key without its user (see pin()): the key's write may have failed.
+    if (!this.pinnedKey()) await setPairedAgentUserId("");
     if (this.responseKeyResetter) {
       try {
         this.responseSigner = await this.responseKeyResetter();
@@ -511,7 +546,6 @@ export class Channel {
   }
 
   private noteAgent(env: Envelope): void {
-    this.status.lastAgentHelloAt = Date.now();
     this.status.agentPeer = env.peer ?? null;
     this.status.pairingIssue = env.pairing ?? null;
     this.status.enrolledKeys = env.responseKeys?.length
@@ -558,6 +592,7 @@ export class Channel {
     const sender = typeof senderId === "string" ? senderId : "";
     const env = await this.verifiedAgentEnvelope(raw, sender);
     if (!env) return;
+    this.status.lastAgentHelloAt = Date.now();
 
     switch (env.type) {
       case "hello":
@@ -737,6 +772,7 @@ export class Channel {
       await this.pin(env.peer.pubKey, sender);
       return this.notReplayed(env) ? env : null;
     }
+    if (this.ignored.has(`${sender}:${env.peer.pubKey}`)) return null;
     // The backend's service user owns no Actor; a player account does. A
     // player-owned key is refused outright, never offered to the GM to trust.
     const ownsActor = contentsOf(gameActors()).some(

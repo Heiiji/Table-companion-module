@@ -167,8 +167,15 @@ describe("a player's side", () => {
   });
 });
 
-it("a Gamemaster's own screen opens nothing", async () => {
+it("a Gamemaster's own screen opens nothing, and follows another's hide", async () => {
   await as("gm2");
   deliver(SHOW, "gm");
   expect(FakeAppV2.instances).toHaveLength(0);
+  share.showInvite(INVITE);
+  deliver({ tcaInvite: "hide" }, "ann");
+  expect(share.sharedWith()).toBe(2);
+  emit.mockClear();
+  deliver({ tcaInvite: "hide" }, "gm");
+  expect(share.sharedWith()).toBeNull();
+  expect(emit).not.toHaveBeenCalled(); // no echo
 });

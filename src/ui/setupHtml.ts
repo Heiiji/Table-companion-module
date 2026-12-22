@@ -13,8 +13,8 @@ export interface SetupView {
   players: { name: string; state: string }[];
   /** How many players are shown the invite, or null. */
   sharedWith: number | null;
-  /** The last copy worked, a moment ago. */
-  copied: boolean;
+  /** What the last action did, for a moment after it. */
+  flash: "copied" | "sent" | null;
   /** The folded « link settings »: label and value of each line. */
   details: [string, string][];
   /** There is a link to reset. */
@@ -30,10 +30,16 @@ const icon = (name: string) =>
 function button(
   action: string,
   label: string,
-  { cls = "", ico = "" }: { cls?: string; ico?: string } = {},
+  {
+    cls = "",
+    ico = "",
+    off = false,
+  }: { cls?: string; ico?: string; off?: boolean } = {},
 ): string {
   return (
-    `<button type="button" class="${cls}" data-tca="${action}">` +
+    `<button type="button" class="${cls}" data-tca="${action}"` +
+    // Not `disabled`, which would drop the keyboard focus.
+    `${off ? ' aria-disabled="true"' : ""}>` +
     `${ico && icon(ico)}<span>${label}</span></button>`
   );
 }
@@ -57,10 +63,28 @@ function message(
 /** These settle by themselves while the window is open. */
 const BUSY: Problem[] = ["linking", "enrolling"];
 
-const PROBLEM_ACTION: Partial<Record<Problem, string>> = {
-  unlinked: "linkPhone",
-  silent: "retry",
-};
+/** The one action of a problem, when this window has one. */
+function problemAction(problem: Problem, view: SetupView): string {
+  const main = { cls: "tca-primary tca-wide" };
+  if (problem === "unlinked")
+    return button("linkPhone", t("problem.unlinked.action"), main);
+  if (problem === "silent")
+    return view.flash === "sent"
+      ? button("retry", t("problem.silent.sent"), {
+          cls: "tca-wide",
+          off: true,
+        })
+      : button("retry", t("problem.silent.action"), main);
+  // Not the settings' « newPassword »: the focus is kept by this name.
+  if (problem === "offline" || problem === "world")
+    return button("replacePassword", t("settings.newPassword"), {
+      cls: "tca-wide",
+    });
+  return "";
+}
+
+/** The link works. */
+const READY = ["open", "closed", "unknown"];
 
 /** The line at the bottom left: is anything left to do? */
 function status(state: SetupState, view: SetupView): string {
@@ -73,8 +97,7 @@ function status(state: SetupState, view: SetupView): string {
           ? ["request", false]
           : state.kind === "problem" && BUSY.includes(state.problem)
             ? ["busy", false]
-            : (state.kind === "open" || state.kind === "closed") &&
-                view.unseen.length === 0
+            : READY.includes(state.kind) && view.unseen.length === 0
               ? ["linked", true]
               : ["check", false];
   return `<span class="tca-state${ok ? " tca-ok" : ""}">${t(`status.${key}`)}</span>`;
@@ -125,13 +148,13 @@ function mainHtml(state: SetupState, view: SetupView): string {
       );
     case "phone":
       return (
-        `<div class="tca-main tca-phone">${heading(t("phone.title"))}` +
-        `<div class="tca-scan">${qrImg(pairingLink(view.userName), localize("setup.phone.qr"))}` +
-        `<p>${t("phone.scan")}</p></div>` +
-        `<div class="tca-password"><p>${t("phone.type")}</p><div class="tca-row">` +
+        `<div class="tca-main tca-phone">${heading(t("phone.title"))}<ol>` +
+        `<li><p>${t("phone.scan")}</p>${qrImg(pairingLink(view.userName), localize("setup.phone.qr"))}</li>` +
+        `<li><p>${t("phone.open")}</p></li>` +
+        `<li><p>${t("phone.type")}</p><div class="tca-row">` +
         `<code tabindex="0" data-tca="secret">${escapeHtml(state.password)}</code>` +
-        copyButton("copyPassword", "phone.copy", view.copied) +
-        `</div><p class="tca-hint">${t("phone.once")}</p></div></div>`
+        copyButton("copyPassword", "phone.copy", view.flash) +
+        `</div><p class="tca-hint">${t("phone.once")}</p></li></ol></div>`
       );
     case "request":
       return (
@@ -145,15 +168,11 @@ function mainHtml(state: SetupState, view: SetupView): string {
       );
     case "problem": {
       const { problem } = state;
-      const action = PROBLEM_ACTION[problem];
       return message(
         BUSY.includes(problem) ? "fa-mobile" : "fa-triangle-exclamation",
         t(`problem.${problem}.title`, { name: state.gm ?? "" }),
         t(`problem.${problem}.text`),
-        action &&
-          button(action, t(`problem.${problem}.action`), {
-            cls: "tca-primary tca-wide",
-          }),
+        problemAction(problem, view),
       );
     }
     case "open": {
@@ -172,13 +191,15 @@ function mainHtml(state: SetupState, view: SetupView): string {
           "share",
           n === null
             ? t("invite.show")
-            : t(n === 1 ? "invite.hideOne" : "invite.hide", { n: String(n) }),
+            : t(`invite.${["hideAll", "hideOne"][n] ?? "hide"}`, {
+                n: String(n),
+              }),
           {
             cls: n === null ? "tca-primary" : "tca-outline",
             ico: "fa-display",
           },
         ) +
-        copyButton("copyCode", "invite.copy", view.copied) +
+        copyButton("copyCode", "invite.copy", view.flash) +
         `</div>${playersHtml(view.players)}</div>`
       );
     }
@@ -193,13 +214,18 @@ function mainHtml(state: SetupState, view: SetupView): string {
           t("closed.text"),
         )
       );
+    case "unknown":
+      return (
+        unseenHtml(view.unseen) +
+        message("fa-mobile", t("unknown.title"), t("unknown.text"))
+      );
   }
 }
 
-const copyButton = (action: string, label: string, copied: boolean) =>
-  button(action, t(copied ? "copied" : label), {
+const copyButton = (action: string, label: string, flash: SetupView["flash"]) =>
+  button(action, t(flash === "copied" ? "copied" : label), {
     cls: "tca-copy",
-    ico: copied ? "fa-check" : "fa-copy",
+    ico: flash === "copied" ? "fa-check" : "fa-copy",
   });
 
 function detailsHtml(state: SetupState, view: SetupView): string {

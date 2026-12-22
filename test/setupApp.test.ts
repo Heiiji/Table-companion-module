@@ -94,6 +94,7 @@ beforeEach(async () => {
     fingerprint: "ab:cd",
     agentUserName: "Companion",
     pending: null,
+    ignored: false,
   };
   const call = (name: string) => () => {
     calls.push(name);
@@ -113,7 +114,14 @@ beforeEach(async () => {
       calls.push("trust");
       pairing.pending = null;
     },
-    ignorePendingPairing: call("ignore"),
+    ignorePendingPairing: () => {
+      calls.push("ignore");
+      pairing.pending = null;
+      pairing.ignored = true;
+    },
+    forgetIgnoredPairings: () => {
+      pairing.ignored = false;
+    },
     resetPairing: async () => calls.push("reset"),
   } as unknown as Channel;
 
@@ -209,8 +217,10 @@ async function click(action: string) {
   win().click(action);
   await settle();
 }
-const fire = (proc: string, payload: unknown) =>
+const fire = (proc: string, payload: unknown) => {
+  status.lastAgentHelloAt = Date.now(); // as the channel does
   listeners.forEach((fn) => fn(proc, payload));
+};
 /** The part above the folded settings. */
 const main = () => win().html.split("<details")[0];
 
@@ -318,34 +328,58 @@ describe("the setup window", () => {
     await open();
     expect(main()).toContain("setup.request.from(Eve &lt;b&gt;)");
     expect(main()).toContain("56:47:5a:a7:54:63:47:4c");
-    await click("ignore");
-    expect(calls).toContain("ignore");
     await click("trust");
     expect(calls).toContain("trust");
     expect(main()).not.toContain("setup.request");
   });
 
-  it("offers one action for a silent app, and none it cannot do", async () => {
-    status.lastAgentHelloAt = null;
+  it("offers to link a phone after an ignored request", async () => {
+    pairing.paired = false;
+    pairing.pending = { userId: "x", userName: "Eve", fingerprint: "ab" };
+    await open();
+    await click("ignore");
+    expect(main()).toContain("setup.problem.unlinked.title");
+    await click("linkPhone");
+    expect(pairing.ignored).toBe(false);
+  });
+
+  it("calls a silent app once per click, and says so", async () => {
+    status.lastAgentHelloAt = Date.now() - 180_000;
     await open();
     expect(main()).toContain("setup.problem.silent.title");
+    win().body.focusKey = "retry";
     await click("retry");
-    expect(calls).toContain("hello");
-    companion.active = false;
-    await open();
-    expect(main()).toContain("setup.problem.offline.title");
-    expect(main()).not.toContain("<button");
+    await click("retry");
+    expect(calls.filter((c) => c === "hello")).toHaveLength(1);
+    expect(main()).toMatch(/aria-disabled="true".*silent\.sent/);
+    expect(win().live.textContent).toContain("silent.sent");
+    expect(win().body.focused).toEqual(["retry"]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(main()).toContain("setup.problem.silent.action");
   });
+
+  it.each(["offline", "world"])(
+    "offers a new password, after a question, when the app is %s",
+    async (problem) => {
+      if (problem === "offline") companion.active = false;
+      else status.pairingIssue = "world_mismatch";
+      await open();
+      expect(main()).toContain(`setup.problem.${problem}.title`);
+      await click("replacePassword");
+      expect(confirm).toHaveBeenCalledTimes(1);
+      expect(main()).toContain("setup.phone.title");
+    },
+  );
 
   it("names the problem without a technical word outside the settings", async () => {
     status.pairingIssue = "response_key_mismatch";
     withheld = { "actor.upsert.v1": "requires Knight 3 <b>" };
-    status.lastSkewMs = 60_000;
+    status.lastSkewMs = -91_000;
     await open();
     expect(main()).toContain("setup.problem.clock.title");
     expect(main()).not.toContain("actor.upsert");
     expect(win().html).toContain("requires Knight 3 &lt;b&gt;");
-    expect(win().html).toContain("setup.settings.seconds(60)");
+    expect(win().html).toContain("setup.settings.seconds(91)");
     expect(win().html).toContain("setup.settings.browserKey.unknown");
     expect(win().html).toContain("ab:cd");
     expect(win().html).toContain("module 1.2.3");
@@ -395,7 +429,6 @@ describe("the invite", () => {
 
     // Nobody repeated the snapshot: the states are unknown, the seats remain.
     await vi.advanceTimersByTimeAsync(3 * 60_000 + 1);
-    status.lastAgentHelloAt = Date.now();
     fire("table.invite", INVITE);
     await open();
     expect(main()).toContain("setup.players.unknown");
@@ -424,7 +457,24 @@ describe("the invite", () => {
     expect(main()).toContain("setup.closed.titleUnnamed");
     // The button is gone: the heading takes the focus and is announced.
     expect(win().body.focused.at(-1)).toBe("h2");
-    expect(win().live.textContent).toContain("setup.closed.titleUnnamed");
+    expect(win().live.textContent).toMatch(
+      /setup\.closed\.titleUnnamed\. .*setup\.closed\.text/,
+    );
+  });
+
+  it("counts no player once they all left", async () => {
+    fire("table.invite", INVITE);
+    await open();
+    await click("share");
+    users[2].active = false;
+    await open();
+    expect(main()).toContain("setup.invite.hideAll");
+  });
+
+  it("does not call a table closed when the backend says nothing", async () => {
+    await open();
+    expect(main()).toContain("setup.unknown.title");
+    expect(win().html).toContain("setup.status.linked");
   });
 
   it("says so when no player is connected", async () => {
@@ -471,6 +521,11 @@ describe("the invite", () => {
     await open();
     expect(main()).toMatch(/unseen\.one\(1\|Bo &lt;i&gt;\).*<h2/);
     expect(win().html).toContain("setup.status.check");
+    unseen.ownership.comp1 = 2;
+    await open();
+    unseen.ownership.comp1 = 0;
+    await open();
+    expect(win().live.textContent).toMatch(/^table-.*unseen\.one/);
     await click("reveal");
     expect(unseen.update.mock.calls).toEqual([[{ "ownership.comp1": 2 }]]);
     expect(npc.update).not.toHaveBeenCalled();
@@ -531,7 +586,7 @@ describe("the button in the players panel", () => {
   });
 
   it("gives a loading page time to connect before it calls it a problem", async () => {
-    status.lastAgentHelloAt = null;
+    companion.active = false;
     SetupApp.startSetup(channel);
     await settle();
     expect(button().innerHTML).toContain("setup.panel.invite");

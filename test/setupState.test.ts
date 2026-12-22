@@ -12,6 +12,7 @@ const FINE: SetupFacts = {
   online: true,
   password: null,
   pending: null,
+  ignored: false,
   paired: true,
   otherGm: null,
   signs: true,
@@ -19,8 +20,8 @@ const FINE: SetupFacts = {
   listsKeys: true,
   keyEnrolled: true,
   skewMs: 40,
-  lastHelloAt: NOW - 1000,
-  invite: { join, tableName: "Lantern" },
+  lastHeardAt: NOW - 1000,
+  invite: { join, closed: false, tableName: "Lantern" },
 };
 const state = (facts: Partial<SetupFacts>) => setupState({ ...FINE, ...facts });
 
@@ -45,19 +46,21 @@ describe("setupState", () => {
   );
 
   it.each([
-    ["clock", { skewMs: -46_000, paired: false }],
+    ["clock", { skewMs: -90_001, paired: false }],
     ["linking", { paired: false }],
     ["otherGm", { paired: false, otherGm: "Alex" }],
     ["unlinked", { paired: false, online: false }],
+    ["unlinked", { paired: false, ignored: true }],
     ["offline", { online: false, pairingIssue: "world_mismatch" }],
-    ["world", { pairingIssue: "world_mismatch", lastHelloAt: null }],
+    ["world", { pairingIssue: "world_mismatch", lastHeardAt: 0 }],
     ["repair", { pairingIssue: "response_key_mismatch", listsKeys: false }],
     ["enrolling", { pairingIssue: "response_key_mismatch" }],
     ["enrolling", { otherGm: "Alex", keyEnrolled: false }],
     ["browser", { signs: false }],
     ["browser", { support: "no-ed25519", hasUser: false }],
-    ["silent", { lastHelloAt: null }],
-    ["silent", { lastHelloAt: NOW - 24 * 3_600_000 }],
+    ["silent", { lastHeardAt: NOW - 180_000 }],
+    // Only the other Gamemaster's browser can call the app.
+    ["otherGm", { lastHeardAt: NOW - 180_000, otherGm: "Alex" }],
   ] as [string, Partial<SetupFacts>][])("names the problem: %s", (p, facts) => {
     expect(state(facts)).toMatchObject({ kind: "problem", problem: p });
   });
@@ -76,13 +79,26 @@ describe("setupState", () => {
     ).toEqual({ kind: "open", invite: join });
   });
 
-  it("without an open invite, asks to open the table, named when known", () => {
-    expect(state({ invite: { join: null, tableName: "Lantern" } })).toEqual({
+  it("tolerates what the backend still accepts", () => {
+    // A clock 90 s off, a link quiet for just under three minutes.
+    expect(state({ skewMs: 90_000, lastHeardAt: NOW - 179_999 }).kind).toBe(
+      "open",
+    );
+  });
+
+  it("asks to open a closed table, named when known", () => {
+    expect(
+      state({ invite: { join: null, closed: true, tableName: "Lantern" } }),
+    ).toEqual({ kind: "closed", tableName: "Lantern" });
+    expect(state({ invite: { join: null, closed: true } })).toEqual({
       kind: "closed",
-      tableName: "Lantern",
     });
-    expect(state({ invite: { join: null } })).toEqual({ kind: "closed" });
+  });
+
+  it("does not call a table closed when nobody said so", () => {
+    const none = { join: null, closed: false, tableName: "Lantern" };
+    expect(state({ invite: none })).toEqual({ kind: "unknown" });
     // None yet, or a stale one: the store answers null.
-    expect(state({ invite: null })).toEqual({ kind: "closed" });
+    expect(state({ invite: null })).toEqual({ kind: "unknown" });
   });
 });

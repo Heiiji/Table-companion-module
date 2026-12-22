@@ -56,7 +56,7 @@
       "copied": "Copié",
       "insecure": {
         "title": "Ouvrez Foundry VTT en HTTPS",
-        "text": "En HTTP simple, l’app ne peut pas se relier."
+        "text": "L’adresse de votre monde doit commencer par « https:// ». Sur l’ordinateur qui héberge Foundry VTT, « http://localhost » marche aussi."
       },
       "noUser": {
         "title": "L’utilisateur Companion manque",
@@ -66,16 +66,17 @@
       },
       "phone": {
         "title": "Reliez votre téléphone de MJ",
-        "scan": "Scannez avec l’app",
-        "type": "Puis tapez ce mot de passe",
+        "scan": "Scannez avec l’appareil photo du téléphone",
+        "type": "Tapez ce mot de passe",
         "copy": "Copier",
         "once": "Affiché une seule fois.",
-        "qr": "QR code de liaison, à scanner avec l’app Table Companion"
+        "qr": "QR code de liaison, à scanner avec l’appareil photo du téléphone",
+        "open": "Dans votre table : Réglages › Gérer la liaison Foundry"
       },
       "request": {
         "title": "Ce téléphone est-il le vôtre ?",
         "from": "Il se connecte en tant que « {name} ».",
-        "compare": "Le même code doit s’afficher dans votre app, écran Foundry VTT.",
+        "compare": "Votre app affiche ce code dans Gérer la liaison Foundry ? Touchez « Relier ». Sinon, « Ignorer ».",
         "ignore": "Ignorer",
         "trust": "Relier"
       },
@@ -86,7 +87,7 @@
         },
         "linking": {
           "title": "Liaison en cours…",
-          "text": "Gardez cette fenêtre ouverte quelques secondes."
+          "text": "Gardez cette fenêtre ouverte. Si rien ne change, ouvrez votre table dans l’app."
         },
         "otherGm": {
           "title": "{name} doit ouvrir cette fenêtre",
@@ -99,19 +100,19 @@
         },
         "offline": {
           "title": "L’app est déconnectée",
-          "text": "Reconnectez-la depuis l’app, écran Foundry VTT."
+          "text": "Ouvrez votre table dans l’app. Si rien ne change, créez un nouveau mot de passe."
         },
         "world": {
           "title": "L’app est reliée à un autre monde",
-          "text": "Dans l’app, reliez votre table à ce monde."
+          "text": "Créez un mot de passe, puis reliez votre table à ce monde dans l’app."
         },
         "repair": {
           "title": "L’app ne reconnaît pas ce navigateur",
-          "text": "Dans l’app, écran Foundry VTT, touchez « Réappairer »."
+          "text": "Dans votre table, touchez Réglages › Gérer la liaison Foundry › Réappairer."
         },
         "enrolling": {
           "title": "L’app découvre ce navigateur…",
-          "text": "Gardez cette fenêtre ouverte. Si cela dure, touchez « Réappairer » dans l’app."
+          "text": "Gardez cette fenêtre ouverte. Si rien ne change, touchez Réglages › Gérer la liaison Foundry › Réappairer dans votre table."
         },
         "browser": {
           "title": "Ce navigateur est trop ancien",
@@ -120,7 +121,8 @@
         "silent": {
           "title": "L’app ne répond pas",
           "text": "Ouvrez votre table dans l’app, puis réessayez.",
-          "action": "Réessayer"
+          "action": "Réessayer",
+          "sent": "Demande envoyée…"
         }
       },
       "invite": {
@@ -129,12 +131,13 @@
         "show": "Montrer aux joueurs",
         "hide": "Masquer chez {n} joueurs",
         "hideOne": "Masquer chez {n} joueur",
-        "copy": "Copier le code"
+        "copy": "Copier le code",
+        "hideAll": "Masquer chez les joueurs"
       },
       "closed": {
         "title": "Ouvrez « {table} » sur votre téléphone",
         "titleUnnamed": "Ouvrez votre table dans l’app",
-        "text": "Table en Wi-Fi local ? Montrez le QR depuis votre app."
+        "text": "L’invitation s’affichera ici. Table en Wi‑Fi local ? Son QR code est dans l’app."
       },
       "join": {
         "title": "Rejoignez",
@@ -151,7 +154,7 @@
         "title": "Joueurs dans l’app",
         "seat": "Place {n}",
         "inSession": "En session",
-        "appOpen": "Appli ouverte",
+        "appOpen": "App ouverte",
         "offline": "Hors ligne",
         "unknown": "Inconnu"
       },
@@ -191,7 +194,7 @@
         },
         "link": {
           "title": "Réinitialiser le lien ?",
-          "text": "Ce monde oublie l’app, qui doit se relier à nouveau. Gardez la fenêtre ouverte pendant ce temps ; si elle le demande, touchez « Réappairer » dans l’app.",
+          "text": "Ce monde oublie l’app, qui doit se relier à nouveau. Gardez la fenêtre ouverte pendant ce temps. Si rien ne change, touchez Réglages › Gérer la liaison Foundry › Réappairer dans votre table.",
           "yes": "Réinitialiser le lien"
         }
       },
@@ -212,6 +215,10 @@
         "noSigner": "Table Companion : ce navigateur ne peut pas signer ses réponses, l’app les ignore donc. Utilisez un navigateur à jour, en HTTPS.",
         "insecureContext": "Table Companion a besoin de HTTPS et d’un navigateur à jour pour relier l’app. Voir la fenêtre Table Companion.",
         "procedureFailed": "Table Companion : la requête « {procedure} » de l’application a échoué dans ce monde. La console du navigateur (F12) en donne le détail."
+      },
+      "unknown": {
+        "title": "Invitez depuis l’app",
+        "text": "Ouvrez votre table : son QR code est dans l’app."
       }
     }
   }

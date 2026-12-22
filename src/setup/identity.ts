@@ -16,7 +16,7 @@ import { log } from "../util/log.js";
  *   this user, and compendium reads are checked against its permissions.
  * - **the Companion anchor** — the id of the service user this module created.
  *   A pairing request from exactly this user is trusted without a click; any
- *   other user needs the GM's explicit "Trust".
+ *   other user needs the GM's explicit "Link".
  *
  * The `companion` flag stamped on the created user is NOT an identity: a player
  * may set flags on their own User, so a flag proves nothing about who created it.

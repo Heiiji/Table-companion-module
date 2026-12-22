@@ -1,4 +1,4 @@
-import { CLOCK_SKEW_WARN_MS, LINK_STALE_MS } from "../constants.js";
+import { LINK_STALE_MS, REPLAY_WINDOW_MS } from "../constants.js";
 import type { SignatureSupport } from "../rpc/signatureSupport.js";
 import type { JoinInvite, TableInvite } from "../setup/invite.js";
 
@@ -13,6 +13,8 @@ export interface SetupFacts {
   /** The password just generated, until the phone used it. */
   password: string | null;
   pending: { userName: string; fingerprint: string } | null;
+  /** The Gamemaster ignored a pairing request. */
+  ignored: boolean;
   paired: boolean;
   /** The Gamemaster whose browser answers the app, when it is not this one. */
   otherGm: string | null;
@@ -24,7 +26,8 @@ export interface SetupFacts {
   /** Whether this browser's key is in that list; null when unknown. */
   keyEnrolled: boolean | null;
   skewMs: number | null;
-  lastHelloAt: number | null;
+  /** When the backend was last heard, or this page loaded. */
+  lastHeardAt: number;
   invite: TableInvite | null;
 }
 
@@ -48,7 +51,8 @@ export type SetupState =
   | { kind: "request"; userName: string; fingerprint: string }
   | { kind: "problem"; problem: Problem; gm?: string }
   | { kind: "open"; invite: JoinInvite }
-  | { kind: "closed"; tableName?: string };
+  | { kind: "closed"; tableName?: string }
+  | { kind: "unknown" };
 
 /** The one thing the window shows: the first that holds, from « nothing can
  * work » to « ready ». */
@@ -63,15 +67,18 @@ export function setupState(f: SetupFacts): SetupState {
     return { kind: "problem", problem, gm: f.otherGm ?? "" };
   if (problem) return { kind: "problem", problem };
   if (f.invite?.join) return { kind: "open", invite: f.invite.join };
-  return { kind: "closed", tableName: f.invite?.tableName };
+  if (f.invite?.closed)
+    return { kind: "closed", tableName: f.invite.tableName };
+  // No table, a backend that never says, or one that no longer does.
+  return { kind: "unknown" };
 }
 
 function linkProblem(f: SetupFacts): Problem | null {
   // Before the pairing: past the freshness window nothing gets through, so a
   // drifted clock would read as a link that never completes.
-  if (f.online && Math.abs(f.skewMs ?? 0) > CLOCK_SKEW_WARN_MS) return "clock";
+  if (f.online && Math.abs(f.skewMs ?? 0) > REPLAY_WINDOW_MS) return "clock";
   if (!f.paired) {
-    if (!f.online) return "unlinked";
+    if (!f.online || f.ignored) return "unlinked";
     return f.otherGm === null ? "linking" : "otherGm";
   }
   if (!f.online) return "offline";
@@ -82,7 +89,7 @@ function linkProblem(f: SetupFacts): Problem | null {
       return f.listsKeys ? "enrolling" : "repair";
     if (!f.signs) return "browser";
   } else if (f.keyEnrolled === false) return "enrolling";
-  if (f.lastHelloAt === null || f.now - f.lastHelloAt >= LINK_STALE_MS)
-    return "silent";
-  return null;
+  if (f.now - f.lastHeardAt < LINK_STALE_MS) return null;
+  // Only the browser that answers the app can call it.
+  return f.otherGm === null ? "silent" : "otherGm";
 }

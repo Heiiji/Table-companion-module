@@ -159,7 +159,12 @@ export function startInviteListener(): void {
   gameSocket()?.on(CHANNEL, (raw, senderId) => {
     const frame = parseInviteFrame(raw);
     if (!frame || typeof senderId !== "string") return;
-    if (!userById(senderId)?.isGM || foundryGame()?.user?.isGM) return;
+    if (!userById(senderId)?.isGM) return;
+    if (foundryGame()?.user?.isGM) {
+      // Hidden from another Gamemaster's tab: this one shows it no more either.
+      if (frame.kind === "hide") sharing = null;
+      return;
+    }
     try {
       if (frame.kind === "hide") closeWindow();
       else if (frame.kind === "show" || shown)
