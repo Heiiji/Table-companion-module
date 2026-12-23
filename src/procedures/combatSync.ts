@@ -616,7 +616,7 @@ export const combatSyncV1: Procedure = async (payload) => {
         data.flags = { [MODULE_ID]: { [FLAG_KEYS.combatantKey]: entry.key } };
       }
       updates.push({ _id: docId(current), ...data });
-    } else if ((req.base ? baseByKey : writtenByKey).has(entry.key)) {
+    } else if (baseByKey.has(entry.key) || writtenByKey.has(entry.key)) {
       // Foundry had it and has it no more: the Gamemaster deleted it there.
       activeDeleted ||= entry.key === req.activeKey;
     } else {

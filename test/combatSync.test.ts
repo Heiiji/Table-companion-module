@@ -1258,6 +1258,55 @@ describe("combat.sync.v1 with the combat the app last read (`base`)", () => {
     expect(combat.list.map(keyOf)).toEqual(["hero", "dragon", "goblin"]);
   });
 
+  it("does not bring back its own new combatant deleted before the app read it", async () => {
+    const combat = await heroTurn();
+    const base = baseNow();
+    const [goblin] = request().combatants;
+    const wolf = { ...goblin, key: "wolf", name: "Wolf" };
+    const combatants = [...request().combatants, wolf];
+    const quick = { activeKey: "hero", base };
+    await apply(request({ ...quick, sequence: 2, combatants }));
+    await combat.deleteEmbeddedDocuments("Combatant", [
+      byKey(combat, "wolf").id,
+    ]);
+    // Sent before the app read Foundry again; the bear is new in it.
+    combatants.push({ ...goblin, key: "bear", name: "Bear" });
+    await apply(request({ ...quick, sequence: 3, combatants }));
+    expect(combat.list.map(keyOf)).toEqual([
+      "goblin",
+      "hero",
+      "dragon",
+      "bear",
+    ]);
+  });
+
+  it("adds a combatant another table had on a Combat it takes over", async () => {
+    const combat = await heroTurn();
+    await combat.deleteEmbeddedDocuments("Combatant", [
+      byKey(combat, "goblin").id,
+    ]);
+    setAgentTableGate(true);
+    try {
+      await apply(
+        request({
+          combatId: "another-table",
+          foundryCombatId: combat.id,
+          sequence: 2,
+          base: { ...baseNow(), appliedSequence: 0 },
+          combatants: request().combatants.map((entry) => ({
+            ...entry,
+            ...(entry.key !== "goblin" && {
+              foundryCombatantId: byKey(combat, entry.key).id,
+            }),
+          })),
+        }),
+      );
+      expect(combat.list.map(keyOf)).toEqual(["hero", "dragon", "goblin"]);
+    } finally {
+      setAgentTableGate(false);
+    }
+  });
+
   it("moves the turn off a combatant the app removes", async () => {
     const combat = await heroTurn();
     await combat.update({ round: 3, turn: 1 }); // Dragon
