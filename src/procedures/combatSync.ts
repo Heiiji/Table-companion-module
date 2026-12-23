@@ -537,13 +537,14 @@ export const combatSyncV1: Procedure = async (payload) => {
   const writtenByKey = new Map(written?.combatants.map((c) => [c.key, c]));
   const baseByKey = new Map(req.base?.combatants.map((c) => [c.key, c]));
   // Foundry's turn, read before anything is written: its current combatant,
-  // then the ones after it in Foundry's order.
+  // then those Foundry hands the turn to when it leaves (the next ones, else
+  // the one before).
   const round = combat.round ?? 0;
   const order = (combat.turns ?? []).map(docId);
   const queue =
     combat.turn == null
       ? []
-      : [...order.slice(combat.turn), ...order.slice(0, combat.turn)];
+      : [...order.slice(combat.turn), ...order.slice(0, combat.turn).reverse()];
   const keyById = new Map<string, string>();
   const existing = new Map<string, CombatantLike>();
   const unkeyed = new Map<string, CombatantLike>();
@@ -629,7 +630,7 @@ export const combatSyncV1: Procedure = async (payload) => {
         req.base && turnValue(req.base),
       ));
   if (keepsTurn) {
-    // The same combatant, whatever its index is now, else the one after it.
+    // The same combatant, whatever its index is now, else its successor.
     const held = queue
       .map((id) => turns.findIndex((c) => docId(c) === id))
       .find((index) => index >= 0);

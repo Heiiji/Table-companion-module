@@ -960,14 +960,24 @@ describe("combat.sync.v1 repeating what Foundry changed since", () => {
     ]);
   });
 
-  it("hands the turn to the next in Foundry's order when the app removes its combatant", async () => {
-    const combat = await heroTurn();
-    await combat.update({ round: 3, turn: 1 }); // Dragon
-    const [goblin, hero] = request().combatants;
-    await apply(
-      request({ sequence: 2, activeKey: "hero", combatants: [goblin, hero] }),
-    );
-    expect(turnOf(combat)).toEqual([3, "Goblin"]);
+  it("hands the turn over as Foundry does when the app removes its combatant", async () => {
+    const [goblin, hero, dragon] = request().combatants;
+    // The next in Foundry's order, else the one before.
+    for (const [turn, combatants, heir] of [
+      [1, [goblin, hero], "Goblin"], // Dragon leaves
+      [2, [hero, dragon], "Dragon"], // Goblin, the last one, leaves
+    ] as const) {
+      const combat = await heroTurn();
+      await combat.update({ round: 3, turn });
+      await apply(
+        request({
+          sequence: 2,
+          activeKey: "hero",
+          combatants: [...combatants],
+        }),
+      );
+      expect(turnOf(combat)).toEqual([3, heir]);
+    }
   });
 
   it("keeps a name, a reveal and an initiative changed in Foundry, and writes what the app changed", async () => {
