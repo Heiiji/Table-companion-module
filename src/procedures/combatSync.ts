@@ -83,8 +83,9 @@ export interface CombatSyncV1 {
   combatants: CombatantSyncV1[];
   /** Adopt this existing Foundry Combat instead of creating one. */
   foundryCombatId?: string;
-  /** Foundry's combat as the app last read it. */
-  base?: CombatValuesV1;
+  /** Foundry's combat as the app last read it, with the sequence of ours it
+   * carried then (0: none). */
+  base?: CombatValuesV1 & { appliedSequence: number };
 }
 
 /** A combat's shared values: `base`, and what a request asks Foundry to show,
@@ -215,6 +216,24 @@ function combatValues(value: unknown, path: string): CombatValuesV1 {
   });
 }
 
+function baseValues(value: unknown): CombatSyncV1["base"] {
+  const { appliedSequence, ...values } = record(value, "base", [
+    "appliedSequence",
+    "round",
+    "activeKey",
+    "combatants",
+  ]);
+  return {
+    appliedSequence: integer(
+      appliedSequence,
+      "base.appliedSequence",
+      0,
+      Number.MAX_SAFE_INTEGER,
+    ),
+    ...combatValues(values, "base"),
+  };
+}
+
 /** What the app last asked `combat` to show (the flag's `written`), or null:
  * none stored yet, or malformed. */
 export function writtenValues(combat: CombatLike): CombatValuesV1 | null {
@@ -241,12 +260,13 @@ function askedValues(req: CombatSyncV1): CombatValuesV1 {
 }
 
 /** True when Foundry keeps its own value (`now`) over the one `asked`. The value
- * the app last asked for (`written`) is the app's own, even when `base` was read
- * before it landed (two quick turns). Any other value came from Foundry: it
- * stays if the app had not read it (`base`) or, without a base, if the request
- * only repeats `written`.
- * ponytail: a Foundry edit back to exactly `written`, not read yet by the app,
- * passes for the app's own write; a base naming its sequence would tell. */
+ * of `written`, what the app last asked for, is the app's own; the caller leaves
+ * it out when `base` was read after it landed, since a Gamemaster who went back
+ * to it has changed Foundry again. Any other value came from Foundry: it stays
+ * if the app had not read it (`base`) or, without a base, if the request only
+ * repeats `written`.
+ * ponytail: with two of the app's writes since `base`, a Foundry edit back to
+ * exactly the last one passes for the app's own. */
 function foundryKeeps<T>(
   now: T,
   asked: T,
@@ -293,7 +313,7 @@ export function validateCombatSyncV1(payload: unknown): CombatSyncV1 {
       "foundryCombatId",
       documentId,
     );
-  if (p.base !== undefined) req.base = combatValues(p.base, "base");
+  if (p.base !== undefined) req.base = baseValues(p.base);
   return req;
 }
 
@@ -533,7 +553,13 @@ export const combatSyncV1: Procedure = async (payload) => {
   const scene = combat.scene ?? null;
   const warnings: string[] = [];
   const asked = askedValues(req);
-  const written = reflagged ? null : writtenValues(combat);
+  // With a base, `written` only counts for a write that landed after the app
+  // read that base (two quick turns).
+  const landed = storedResult(combat)?.appliedRevision ?? 0;
+  const written =
+    reflagged || (req.base && landed <= req.base.appliedSequence)
+      ? null
+      : writtenValues(combat);
   const writtenByKey = new Map(written?.combatants.map((c) => [c.key, c]));
   const baseByKey = new Map(req.base?.combatants.map((c) => [c.key, c]));
   // Foundry's turn, read before anything is written: its current combatant,
@@ -617,14 +643,14 @@ export const combatSyncV1: Procedure = async (payload) => {
   // index is read from its order after the initiatives landed.
   const turns = combat.setupTurns?.() ?? combat.turns ?? [];
   let turn: number | null = turns.length ? 0 : null;
-  const activeKey = round >= 1 ? (keyById.get(queue[0]) ?? null) : null;
-  // A started Combat without a current combatant (a write that stopped
+  // A Combat without an active combatant (not started, or a write that stopped
   // halfway) has no turn of its own to keep.
   const keepsTurn =
-    (round < 1 || queue.length > 0) &&
+    round >= 1 &&
+    queue.length > 0 &&
     (activeDeleted ||
       foundryKeeps(
-        turnValue({ round, activeKey }),
+        turnValue({ round, activeKey: keyById.get(queue[0]) ?? null }),
         turnValue(asked),
         written ? turnValue(written) : undefined,
         req.base && turnValue(req.base),
@@ -634,7 +660,7 @@ export const combatSyncV1: Procedure = async (payload) => {
     const held = queue
       .map((id) => turns.findIndex((c) => docId(c) === id))
       .find((index) => index >= 0);
-    turn = queue.length ? (held ?? turn) : null;
+    turn = held ?? turn;
   } else if (req.activeKey !== null) {
     const index = turns.findIndex(
       (c) => flagValue(c, FLAG_KEYS.combatantKey) === req.activeKey,

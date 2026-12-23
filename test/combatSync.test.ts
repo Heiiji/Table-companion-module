@@ -223,7 +223,12 @@ describe("validateCombatSyncV1", () => {
 
   const value = { key: "a", name: "A", initiative: null, hidden: false };
   const entry = { ...value, actorId: null };
-  const base = { round: 1, activeKey: null, combatants: [value] };
+  const base = {
+    appliedSequence: 0,
+    round: 1,
+    activeKey: null,
+    combatants: [value],
+  };
 
   it("accepts a base, and leaves a request without one as it was", () => {
     expect(validateCombatSyncV1({ ...request(), base }).base).toEqual(base);
@@ -260,7 +265,13 @@ describe("validateCombatSyncV1", () => {
     ["base not an object", { base: [] }],
     ["unknown base key", { base: { ...base, sequence: 1 } }],
     ["bad base round", { base: { ...base, round: -1 } }],
-    ["base without combatants", { base: { round: 1, activeKey: null } }],
+    ["base without combatants", { base: { ...base, combatants: undefined } }],
+    [
+      "base without a sequence",
+      { base: { ...base, appliedSequence: undefined } },
+    ],
+    ["negative base sequence", { base: { ...base, appliedSequence: -1 } }],
+    ["null base sequence", { base: { ...base, appliedSequence: null } }],
     ["actor in base", { base: { ...base, combatants: [entry] } }],
     [
       "fractional base initiative",
@@ -1021,13 +1032,14 @@ describe("combat.sync.v1 repeating what Foundry changed since", () => {
     }
   });
 
-  it("leaves a Combat the Gamemaster took back before its first round", async () => {
-    const combat = await heroTurn();
-    await combat.update({ round: 0, turn: null });
-    await apply(request({ sequence: 2, activeKey: "hero" }));
-    expect([combat.round, combat.turn]).toEqual([0, null]);
-    await apply(request({ sequence: 3, activeKey: "dragon" }));
-    expect(turnOf(combat)).toEqual([1, "Dragon"]);
+  it("takes no turn from a Combat that is before its first round", async () => {
+    // Taken back before the start, without or with a combatant selected.
+    for (const turn of [null, 1]) {
+      const combat = await heroTurn();
+      await combat.update({ round: 0, turn });
+      await apply(request({ sequence: 2, activeKey: "hero" }));
+      expect(turnOf(combat)).toEqual([1, "Hero"]);
+    }
   });
 
   it("sets the turn again after a write that stopped halfway", async () => {
@@ -1105,6 +1117,7 @@ function baseNow(): NonNullable<CombatSyncV1["base"]> {
   const [state] = combatStateV1Snapshot().combats;
   const keys = new Map(state.combatants.map((c) => [c.id, c.appKey ?? c.id]));
   return {
+    appliedSequence: state.appliedSequence ?? 0,
     round: state.round,
     activeKey: keys.get(state.activeCombatantId ?? "") ?? null,
     combatants: state.combatants.map((c) => ({
@@ -1140,6 +1153,61 @@ describe("combat.sync.v1 with the combat the app last read (`base`)", () => {
       written: { round: 1, activeKey: "goblin" },
     });
   });
+
+  it("keeps what the Gamemaster took back after the app read it", async () => {
+    const combat = await heroTurn(); // Hero's turn, Dragon hidden
+    await combat.update({ turn: 1 });
+    byKey(combat, "dragon").hidden = false;
+    // The app follows both, then its user changes an initiative; meanwhile the
+    // Gamemaster goes back to what the app wrote before all this.
+    const base = baseNow();
+    await combat.update({ turn: 0 });
+    byKey(combat, "dragon").hidden = true;
+    const [goblin, hero, dragon] = request().combatants;
+    await apply(
+      request({
+        sequence: 2,
+        activeKey: "dragon",
+        combatants: [
+          { ...goblin, initiative: 4 },
+          hero,
+          { ...dragon, hidden: false },
+        ],
+        base,
+      }),
+    );
+    expect(turnOf(combat)).toEqual([1, "Hero"]);
+    expect(byKey(combat, "dragon").hidden).toBe(true);
+    expect(byKey(combat, "goblin").initiative).toBe(4);
+  });
+
+  it.each([
+    ["with a base", true],
+    ["without one", false],
+  ])(
+    "writes the turn when a run died after clearing it, %s",
+    async (_, based) => {
+      const combat = await heroTurn();
+      const [goblin] = request().combatants;
+      const req = request({
+        sequence: 2,
+        activeKey: "hero",
+        combatants: [
+          ...request().combatants,
+          { ...goblin, key: "wolf", name: "Wolf", initiative: 5 },
+        ],
+        ...(based && { base: baseNow() }),
+      });
+      vi.spyOn(combat, "createEmbeddedDocuments").mockRejectedValueOnce(
+        new Error("lost"),
+      );
+      await expect(apply(req)).rejects.toThrow("lost");
+      expect(combat.turn).toBeNull();
+      await apply(req);
+      expect(turnOf(combat)).toEqual([1, "Hero"]);
+      expect(combat.list).toHaveLength(4);
+    },
+  );
 
   it("keeps what changed in Foundry since the base, even against a new value", async () => {
     const combat = await heroTurn();
@@ -1238,6 +1306,10 @@ describe("combat.sync.v1 with the combat the app last read (`base`)", () => {
     await apply(request({ ...adopt, activeKey: wolf }));
     expect(turnOf(combat)).toEqual([2, "Wolf"]);
     expect(combat.list.map(keyOf)).toEqual([orc, wolf]);
+    // A quick second turn, sent before the app read that its first one landed.
+    expect(base.appliedSequence).toBe(0);
+    await apply(request({ ...adopt, sequence: 2, round: 3, activeKey: orc }));
+    expect(turnOf(combat)).toEqual([3, "Orc"]);
   });
 
   it("refuses a Combat Foundry deleted, and never creates it again", async () => {
