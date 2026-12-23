@@ -922,6 +922,58 @@ describe("Channel.onMessage", () => {
     expect(emitted("rpc.response")).toHaveLength(3);
   });
 
+  it("stops waiting for a run that has not settled after a minute", async () => {
+    stubGame({ pinned: agentPubB64 });
+    let runs = 0;
+    let release!: () => void;
+    const registry = new ProcedureRegistry();
+    registry.register(
+      "actor.resources.v1",
+      () =>
+        ++runs === 1
+          ? new Promise<void>((resolve) => (release = resolve))
+          : { ok: true },
+      { kind: "read" },
+    );
+    new Channel(registry, "0.0.0-test", 20).start();
+    emitSpy.mockClear();
+    const t = 1_900_000_000_000;
+    const now = vi.spyOn(Date, "now");
+    const ask = async (id: string, at: number) => {
+      now.mockReturnValue(t + at);
+      await deliver(
+        await sign(
+          agentEnv("rpc.request", {
+            id,
+            proc: "actor.resources.v1",
+            payload: { actorId: "A" },
+          }),
+        ),
+      );
+    };
+    try {
+      // The first run lost its Foundry answer. Each retry waits behind it,
+      // and none of them restarts the minute.
+      for (const [id, at] of [
+        ["s1", 0],
+        ["s2", 5_000],
+        ["s3", 50_000],
+      ] as const)
+        await ask(id, at);
+      expect(runs).toBe(1);
+      expect(emitted("rpc.response")).toHaveLength(0);
+      await ask("s4", 61_000);
+      expect(runs).toBe(2);
+      expect(emitted("rpc.response").map((e) => e.id)).toEqual(["s4"]);
+      // The first run settling late starts none of the retries it held.
+      release();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(runs).toBe(2);
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   it("answers ping only when responder, to the agent only", async () => {
     stubGame({ pinned: agentPubB64, responder: true });
     startChannel();

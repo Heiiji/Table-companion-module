@@ -322,4 +322,23 @@ describe("removing a bound page", () => {
     });
     expect(entries.get(r.entryId)?.pages.size).toBe(1);
   });
+  it("stops waiting for a write that has not settled after a minute", async () => {
+    const t = 1_900_000_000_000;
+    const now = vi.spyOn(Date, "now").mockReturnValue(t);
+    try {
+      create.mockReturnValueOnce(new Promise(() => {}));
+      void send(initial);
+      await vi.waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+      now.mockReturnValue(t + 5_000);
+      void send(initial);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      expect(create).toHaveBeenCalledTimes(1);
+      now.mockReturnValue(t + 61_000);
+      const r = await send(initial);
+      expect(create).toHaveBeenCalledTimes(2);
+      expect(entries.has(r.entryId)).toBe(true);
+    } finally {
+      now.mockRestore();
+    }
+  });
 });

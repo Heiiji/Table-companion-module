@@ -9,6 +9,7 @@ import {
 } from "../foundry/runtime.js";
 import { RpcError } from "../rpc/errors.js";
 import type { Procedure } from "../rpc/registry.js";
+import { serialByKey } from "../rpc/serial.js";
 import { pairedAgentUserId } from "../setup/identity.js";
 import { sha256Hex } from "../util/fileUpload.js";
 import { escapeHtml } from "../util/html.js";
@@ -330,28 +331,20 @@ async function upsert(p: Request, entryId: string, pageId: string) {
   return receipt(updated, updatedPage, p.operationId);
 }
 
-const writes = new Map<string, Promise<unknown>>();
-async function onJournal<T>(
+const inOrder = serialByKey();
+function onJournal<T>(
   tableId: string,
   handoutId: string,
   action: (entryId: string, pageId: string) => Promise<T>,
 ) {
   const key = tableId + ":" + handoutId;
-  const write = (writes.get(key) ?? Promise.resolve())
-    .catch(() => {})
-    .then(async () => {
-      const [entryId, pageId] = await Promise.all([
-        stableID("journal-entry:" + key),
-        stableID("journal-page:" + key),
-      ]);
-      return action(entryId, pageId);
-    });
-  writes.set(key, write);
-  try {
-    return await write;
-  } finally {
-    if (writes.get(key) === write) writes.delete(key);
-  }
+  return inOrder(key, async () => {
+    const [entryId, pageId] = await Promise.all([
+      stableID("journal-entry:" + key),
+      stableID("journal-page:" + key),
+    ]);
+    return action(entryId, pageId);
+  });
 }
 
 function writeJournal(payload: unknown) {
