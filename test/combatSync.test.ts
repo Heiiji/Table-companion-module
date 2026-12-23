@@ -852,6 +852,227 @@ describe("combat.sync.v1 adopting a Combat started in Foundry", () => {
   });
 });
 
+/** Hero 17 (active, round 1), Dragon 12.5 hidden, Goblin 8, as the app sent
+ * them with sequence 1. */
+async function heroTurn(): Promise<FakeCombat> {
+  stub();
+  await apply(request({ activeKey: "hero" }));
+  return combats[0];
+}
+const byKey = (combat: FakeCombat, key: string) =>
+  combat.list.find((c) => keyOf(c) === key)!;
+/** The round and the active combatant's name. */
+const turnOf = (combat: FakeCombat) => [
+  combat.round,
+  combat.turn === null ? null : combat.turns[combat.turn].name,
+];
+const syncFlag = (combat: FakeCombat) =>
+  (combat.flags[MODULE_ID] as Dict).combatSync as Dict;
+
+describe("combat.sync.v1 repeating what Foundry changed since", () => {
+  it("stores what the app asked for with its sequence, without the entries that left", async () => {
+    const combat = await heroTurn();
+    expect(syncFlag(combat)).toMatchObject({
+      appliedRevision: 1,
+      written: {
+        round: 1,
+        activeKey: "hero",
+        combatants: [
+          { key: "goblin", name: "Goblin", initiative: 8, hidden: false },
+          { key: "hero", name: "Hero", initiative: 17, hidden: false },
+          { key: "dragon", name: "Dragon", initiative: 13, hidden: true },
+        ],
+      },
+    });
+    // Foundry's values are all kept: the app's are stored all the same.
+    await combat.update({ round: 3, turn: 1 });
+    byKey(combat, "goblin").name = "Boss";
+    const [goblin, hero] = request().combatants;
+    await apply(
+      request({ sequence: 2, activeKey: "hero", combatants: [goblin, hero] }),
+    );
+    expect(syncFlag(combat)).toMatchObject({ appliedRevision: 2 });
+    expect(syncFlag(combat).written).toEqual({
+      round: 1,
+      activeKey: "hero",
+      combatants: [
+        { key: "goblin", name: "Goblin", initiative: 8, hidden: false },
+        { key: "hero", name: "Hero", initiative: 17, hidden: false },
+      ],
+    });
+  });
+
+  it("keeps the turn played in Foundry, and writes the app's next one", async () => {
+    const combat = await heroTurn();
+    await combat.update({ round: 3, turn: 1 });
+    const result = await apply(request({ sequence: 2, activeKey: "hero" }));
+    expect(turnOf(combat)).toEqual([3, "Dragon"]);
+    expect(result).toMatchObject({ outcome: "updated", appliedRevision: 2 });
+    expect(result.warnings).toEqual(["combatant_without_token:dragon"]);
+    // The app followed Foundry, then moved on: not the turn it last asked for.
+    await apply(request({ sequence: 3, round: 3, activeKey: "goblin" }));
+    expect(turnOf(combat)).toEqual([3, "Goblin"]);
+  });
+
+  it("keeps Foundry's current combatant while others join and leave around it", async () => {
+    const combat = await heroTurn();
+    await combat.update({ round: 2, turn: 2 }); // Goblin
+    combat.updates = [];
+    const [goblin, hero] = request().combatants;
+    await apply(
+      request({
+        sequence: 2,
+        activeKey: "hero",
+        combatants: [
+          goblin,
+          hero,
+          { ...goblin, key: "ambush", name: "Ambush", initiative: 30 },
+          { ...goblin, key: "wolf", name: "Wolf", initiative: 5 },
+        ],
+      }),
+    );
+    expect(combat.turns.map((c) => c.name)).toEqual([
+      "Ambush",
+      "Hero",
+      "Goblin",
+      "Wolf",
+    ]);
+    expect(turnOf(combat)).toEqual([2, "Goblin"]);
+    expect(combat.updates.map((u) => u.options)).toEqual([
+      { turnEvents: false },
+      { turnEvents: false },
+    ]);
+  });
+
+  it("hands the turn to the next in Foundry's order when the app removes its combatant", async () => {
+    const combat = await heroTurn();
+    await combat.update({ round: 3, turn: 1 }); // Dragon
+    const [goblin, hero] = request().combatants;
+    await apply(
+      request({ sequence: 2, activeKey: "hero", combatants: [goblin, hero] }),
+    );
+    expect(turnOf(combat)).toEqual([3, "Goblin"]);
+  });
+
+  it("keeps a name, a reveal and an initiative changed in Foundry, and writes what the app changed", async () => {
+    const combat = await heroTurn();
+    byKey(combat, "hero").initiative = 21.4;
+    byKey(combat, "dragon").hidden = false;
+    byKey(combat, "goblin").name = "Boss";
+    const [goblin, hero, dragon] = request().combatants;
+    const next = {
+      activeKey: "hero",
+      combatants: [{ ...goblin, initiative: 9 }, hero, dragon],
+    };
+    await apply(request({ ...next, sequence: 2 }));
+    expect(byKey(combat, "hero").initiative).toBe(21.4);
+    expect(byKey(combat, "dragon").hidden).toBe(false);
+    expect(byKey(combat, "goblin")).toMatchObject({
+      name: "Boss",
+      initiative: 9,
+    });
+    // The app renames it: no longer the name it last asked for.
+    next.combatants[0].name = "Warlord";
+    await apply(request({ ...next, sequence: 3 }));
+    expect(byKey(combat, "goblin").name).toBe("Warlord");
+  });
+
+  it("does not bring back a combatant deleted in Foundry, even the active one", async () => {
+    const combat = await heroTurn();
+    const { id } = byKey(combat, "hero");
+    await combat.deleteEmbeddedDocuments("Combatant", [id]);
+    expect(turnOf(combat)).toEqual([1, "Dragon"]);
+    for (const [sequence, round] of [
+      [2, 1], // the same turn again
+      [3, 2], // a new one, still on the combatant Foundry deleted
+    ]) {
+      const result = await apply(
+        request({ sequence, round, activeKey: "hero" }),
+      );
+      expect(combat.list.map(keyOf)).toEqual(["goblin", "dragon"]);
+      expect(turnOf(combat)).toEqual([1, "Dragon"]);
+      expect(result.warnings).toEqual(["combatant_without_token:dragon"]);
+    }
+  });
+
+  it("leaves a Combat the Gamemaster took back before its first round", async () => {
+    const combat = await heroTurn();
+    await combat.update({ round: 0, turn: null });
+    await apply(request({ sequence: 2, activeKey: "hero" }));
+    expect([combat.round, combat.turn]).toEqual([0, null]);
+    await apply(request({ sequence: 3, activeKey: "dragon" }));
+    expect(turnOf(combat)).toEqual([1, "Dragon"]);
+  });
+
+  it("sets the turn again after a write that stopped halfway", async () => {
+    const combat = await heroTurn();
+    combat.turn = null; // cleared before a change of the list, never set back
+    await apply(request({ sequence: 2, activeKey: "hero" }));
+    expect(turnOf(combat)).toEqual([1, "Hero"]);
+  });
+
+  it("keeps the turn of a combatant the Gamemaster added", async () => {
+    const combat = await heroTurn();
+    combat.list.push({
+      id: newId("cbt"),
+      name: "Ogre",
+      initiative: 25,
+      hidden: false,
+      actorId: null,
+      tokenId: null,
+      flags: {},
+    });
+    combat.setupTurns();
+    await combat.update({ round: 2, turn: 0 });
+    await apply(request({ sequence: 2, activeKey: "hero" }));
+    expect(turnOf(combat)).toEqual([2, "Ogre"]);
+  });
+
+  it("replays the same sequence without writing, whatever Foundry did since", async () => {
+    const combat = await heroTurn();
+    await combat.update({ round: 3, turn: 1 });
+    const before = [combat.updates.length, combat.embeddedWrites];
+    await apply(request({ activeKey: "hero" }));
+    expect([combat.updates.length, combat.embeddedWrites]).toEqual(before);
+    expect(turnOf(combat)).toEqual([3, "Dragon"]);
+  });
+
+  it("writes everything over a Combat an older build mirrored", async () => {
+    const combat = await heroTurn();
+    delete syncFlag(combat).written;
+    await combat.update({ round: 3, turn: 1 });
+    byKey(combat, "goblin").name = "Boss";
+    await apply(request({ sequence: 2, activeKey: "hero" }));
+    expect(turnOf(combat)).toEqual([1, "Hero"]);
+    expect(byKey(combat, "goblin").name).toBe("Goblin");
+  });
+
+  it("ignores what another table asked for on a Combat it takes over", async () => {
+    const combat = await heroTurn();
+    setAgentTableGate(true);
+    try {
+      byKey(combat, "goblin").name = "Boss";
+      await combat.update({ round: 3, turn: 1 });
+      const combatants = request().combatants.map((entry) => ({
+        ...entry,
+        foundryCombatantId: byKey(combat, entry.key).id,
+      }));
+      await apply(
+        request({
+          combatId: "another-table",
+          foundryCombatId: combat.id,
+          activeKey: "hero",
+          combatants,
+        }),
+      );
+      expect(turnOf(combat)).toEqual([1, "Hero"]);
+      expect(byKey(combat, "goblin").name).toBe("Goblin");
+    } finally {
+      setAgentTableGate(false);
+    }
+  });
+});
+
 describe("combat.state.v1 after the mirror wrote (echo)", () => {
   it("names the app combat, the applied sequence and the entry keys of its own Combat", async () => {
     stub();

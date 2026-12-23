@@ -8,7 +8,7 @@ import {
 } from "../foundry/runtime.js";
 import { isResponder } from "../setup/election.js";
 import { pairedAgentUserId } from "../setup/identity.js";
-import { supportsCombatSyncV1Runtime } from "./combatSync.js";
+import { appName, supportsCombatSyncV1Runtime } from "./combatSync.js";
 import {
   FLAG_KEYS,
   bindingId,
@@ -35,7 +35,6 @@ export const COMBAT_STATE_EVENT = "combat.state";
 
 const MAX_COMBATS = 16;
 const MAX_COMBATANTS = 64;
-const MAX_NAME = 120;
 const MAX_ROUND = 9999;
 const MAX_INITIATIVE = 1_000_000;
 const DEBOUNCE_MS = 250;
@@ -75,9 +74,7 @@ function combatantState(c: CombatantLike): CombatantStateV1 | null {
   return {
     id,
     actorId: idOrNull(c.actorId, documentId),
-    name: [...String(c.name ?? "").replaceAll("\0", "")]
-      .slice(0, MAX_NAME)
-      .join(""),
+    name: appName(c.name),
     initiative:
       typeof init === "number" && Number.isFinite(init)
         ? Math.max(-MAX_INITIATIVE, Math.min(MAX_INITIATIVE, init))

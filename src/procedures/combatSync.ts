@@ -36,9 +36,11 @@ import {
 } from "./upsertShared.js";
 
 /**
- * Mirror of the app's combat into a Foundry Combat (`combat.sync.v1`). The
- * app's GM-authoritative combat is the source of truth for what it sends; the
- * way back (Foundry → app) is the `combat.state.v1` snapshot
+ * Mirror of the app's combat into a Foundry Combat (`combat.sync.v1`). Both
+ * sides play the same combat, so a request is merged, never refused: what the
+ * app changed is written, and what changed in Foundry since the app last wrote
+ * stays when the request only repeats the old value (`foundryKeeps`). The way
+ * back (Foundry → app) is the `combat.state.v1` snapshot
  * (combatSyncState.ts), and a combat the app adopted from Foundry comes back
  * here with `foundryCombatId` / `foundryCombatantId` so that the existing
  * Combat and its combatants are taken over instead of created twice.
@@ -82,6 +84,20 @@ export interface CombatSyncV1 {
   foundryCombatId?: string;
 }
 
+/** A combat's shared values: what a request asks Foundry to show, stored on the
+ * Combat's flag as `written`. An array and not a map by key: Foundry merges the
+ * objects of an update, which would keep the entries that left. */
+interface CombatValuesV1 {
+  round: number;
+  activeKey: string | null;
+  combatants: CombatantValuesV1[];
+}
+
+type CombatantValuesV1 = Pick<
+  CombatantSyncV1,
+  "key" | "name" | "initiative" | "hidden"
+>;
+
 export interface CombatSyncResultV1 {
   schemaVersion: 1;
   /** The Combat id; "" when an `ended` request found no mirrored Combat. */
@@ -115,23 +131,11 @@ function nullable<T>(value: unknown, parse: (value: unknown) => T): T | null {
   return value === null || value === undefined ? null : parse(value);
 }
 
-function combatant(value: unknown, index: number): CombatantSyncV1 {
-  const path = `combatants[${index}]`;
-  const p = record(value, path, [
-    "key",
-    "actorId",
-    "name",
-    "initiative",
-    "hidden",
-    "foundryCombatantId",
-  ]);
+function combatantValues(p: Dict, path: string): CombatantValuesV1 {
   if (typeof p.hidden !== "boolean")
     invalid(`${path}.hidden must be a boolean`);
-  const entry: CombatantSyncV1 = {
+  return {
     key: identifier(p.key, `${path}.key`, bindingId),
-    actorId: nullable(p.actorId, (v) =>
-      identifier(v, `${path}.actorId`, documentId),
-    ),
     name: text(p.name ?? "", `${path}.name`, MAX_NAME),
     initiative: nullable(p.initiative, (v) => {
       if (
@@ -144,6 +148,24 @@ function combatant(value: unknown, index: number): CombatantSyncV1 {
     }),
     hidden: p.hidden,
   };
+}
+
+function combatant(value: unknown, index: number): CombatantSyncV1 {
+  const path = `combatants[${index}]`;
+  const p = record(value, path, [
+    "key",
+    "actorId",
+    "name",
+    "initiative",
+    "hidden",
+    "foundryCombatantId",
+  ]);
+  const entry: CombatantSyncV1 = {
+    ...combatantValues(p, path),
+    actorId: nullable(p.actorId, (v) =>
+      identifier(v, `${path}.actorId`, documentId),
+    ),
+  };
   // Present only when sent: an absent key keeps the request's digest as it was.
   if (p.foundryCombatantId !== undefined)
     entry.foundryCombatantId = identifier(
@@ -153,6 +175,76 @@ function combatant(value: unknown, index: number): CombatantSyncV1 {
     );
   return entry;
 }
+
+/** The round, the active key and the combatants of a request or of a stored
+ * `written`, each combatant read by `parse`. */
+function combatFields<T extends CombatantValuesV1>(
+  p: Dict,
+  parse: (value: unknown, index: number) => T,
+): Omit<CombatValuesV1, "combatants"> & { combatants: T[] } {
+  if (!Array.isArray(p.combatants) || p.combatants.length > MAX_COMBATANTS)
+    invalid(`combatants must be an array with at most ${MAX_COMBATANTS}`);
+  const combatants = p.combatants.map(parse);
+  if (new Set(combatants.map((c) => c.key)).size !== combatants.length)
+    invalid("combatants contains a duplicate key");
+  return {
+    round: integer(p.round, "round", 0, MAX_ROUND),
+    activeKey: nullable(p.activeKey, (v) =>
+      identifier(v, "activeKey", bindingId),
+    ),
+    combatants,
+  };
+}
+
+/** The combat values `value` carries, initiatives as the app's integers. */
+function combatValues(value: unknown, path: string): CombatValuesV1 {
+  const p = record(value, path, ["round", "activeKey", "combatants"]);
+  return combatFields(p, (c, index) => {
+    const at = `${path}.combatants[${index}]`;
+    const values = combatantValues(
+      record(c, at, ["key", "name", "initiative", "hidden"]),
+      at,
+    );
+    if (values.initiative !== null && !Number.isInteger(values.initiative))
+      invalid(`${at}.initiative must be an integer`);
+    return values;
+  });
+}
+
+/** What the app last asked `combat` to show (the flag's `written`), or null:
+ * none stored yet, or malformed. */
+function writtenValues(combat: CombatLike): CombatValuesV1 | null {
+  const flag = flagValue(combat, FLAG_KEYS.combatSync) as Dict | undefined;
+  try {
+    return combatValues(flag?.written, "written");
+  } catch {
+    return null;
+  }
+}
+
+/** What `req` asks Foundry to show, as `written` stores it. */
+function askedValues(req: CombatSyncV1): CombatValuesV1 {
+  return {
+    round: req.round,
+    activeKey: req.activeKey,
+    combatants: req.combatants.map(({ key, name, initiative, hidden }) => ({
+      key,
+      name,
+      initiative: initiative === null ? null : appInitiative(initiative),
+      hidden,
+    })),
+  };
+}
+
+/** True when Foundry keeps its own value (`now`): it changed since the app last
+ * asked for one (`written`), and the request only repeats that old value. */
+function foundryKeeps<T>(now: T, asked: T, written: T | undefined): boolean {
+  return written !== undefined && now !== written && asked === written;
+}
+
+/** The round and the active key are one value: a turn. */
+const turnValue = (v: Pick<CombatValuesV1, "round" | "activeKey">) =>
+  `${v.round}:${v.activeKey ?? ""}`;
 
 export function validateCombatSyncV1(payload: unknown): CombatSyncV1 {
   const p = record(payload, "combatSync", [
@@ -170,11 +262,6 @@ export function validateCombatSyncV1(payload: unknown): CombatSyncV1 {
   if (p.schemaVersion !== SCHEMA_VERSION) invalid("schemaVersion must be 1");
   if (p.state !== "active" && p.state !== "ended")
     invalid("state must be active or ended");
-  if (!Array.isArray(p.combatants) || p.combatants.length > MAX_COMBATANTS)
-    invalid(`combatants must be an array with at most ${MAX_COMBATANTS}`);
-  const combatants = p.combatants.map(combatant);
-  if (new Set(combatants.map((c) => c.key)).size !== combatants.length)
-    invalid("combatants contains a duplicate key");
   const req: CombatSyncV1 = {
     schemaVersion: 1,
     worldId: identifier(p.worldId, "worldId", bindingId),
@@ -182,11 +269,7 @@ export function validateCombatSyncV1(payload: unknown): CombatSyncV1 {
     combatId: identifier(p.combatId, "combatId", bindingId),
     sequence: integer(p.sequence, "sequence", 1, Number.MAX_SAFE_INTEGER),
     state: p.state,
-    round: integer(p.round, "round", 0, MAX_ROUND),
-    activeKey: nullable(p.activeKey, (v) =>
-      identifier(v, "activeKey", bindingId),
-    ),
-    combatants,
+    ...combatFields(p, combatant),
   };
   if (p.foundryCombatId !== undefined)
     req.foundryCombatId = identifier(
@@ -330,13 +413,22 @@ export function appInitiative(value: number): number {
   return Math.sign(value) * Math.round(Math.abs(value));
 }
 
+/** A Foundry name within the app's bounds. */
+export function appName(value: unknown): string {
+  return [...String(value ?? "").replaceAll("\0", "")]
+    .slice(0, MAX_NAME)
+    .join("");
+}
+
 /** The update of a combatant that already exists in Foundry. What Foundry
  * holds and the app cannot improve on is left alone: an entry without an
  * Actor (a plain app entry of a Foundry NPC) keeps the combatant's Actor and
  * token, the same Actor keeps its token link, an initiative the app has not
- * set or only rounded keeps Foundry's (a roll, its decimals). */
+ * set or only rounded keeps Foundry's (a roll, its decimals). So is what
+ * changed in Foundry since `written`, the values the app last asked for. */
 function existingCombatantData(
   entry: CombatantSyncV1,
+  written: CombatantValuesV1 | undefined,
   current: CombatantLike,
   scene: SceneLike | null,
   usedTokens: Set<string>,
@@ -348,13 +440,18 @@ function existingCombatantData(
   const data: Dict = keepsLink
     ? { name: entry.name, hidden: entry.hidden }
     : combatantData(entry, scene, usedTokens, warnings);
-  const held = current.initiative;
-  if (
-    entry.initiative !== null &&
-    !(typeof held === "number" && appInitiative(held) === entry.initiative)
-  )
-    data.initiative = entry.initiative;
-  else delete data.initiative;
+  if (foundryKeeps(appName(current.name), entry.name, written?.name))
+    delete data.name;
+  if (foundryKeeps(current.hidden === true, entry.hidden, written?.hidden))
+    delete data.hidden;
+  delete data.initiative;
+  if (entry.initiative !== null) {
+    const held = current.initiative;
+    const now = typeof held === "number" ? appInitiative(held) : null;
+    const asked = appInitiative(entry.initiative);
+    if (now !== asked && !foundryKeeps(now, asked, written?.initiative))
+      data.initiative = entry.initiative;
+  }
   return data;
 }
 
@@ -414,12 +511,26 @@ export const combatSyncV1: Procedure = async (payload) => {
 
   const scene = combat.scene ?? null;
   const warnings: string[] = [];
+  const asked = askedValues(req);
+  const written = reflagged ? null : writtenValues(combat);
+  const writtenByKey = new Map(written?.combatants.map((c) => [c.key, c]));
+  // Foundry's turn, read before anything is written: its current combatant,
+  // then the ones after it in Foundry's order.
+  const round = combat.round ?? 0;
+  const order = (combat.turns ?? []).map(docId);
+  const queue =
+    combat.turn == null
+      ? []
+      : [...order.slice(combat.turn), ...order.slice(0, combat.turn)];
+  const keyById = new Map<string, string>();
   const existing = new Map<string, CombatantLike>();
   const unkeyed = new Map<string, CombatantLike>();
   for (const c of contentsOf(combat.combatants)) {
     const key = flagValue(c, FLAG_KEYS.combatantKey);
-    if (typeof key === "string" && !reflagged) existing.set(key, c);
-    else unkeyed.set(docId(c), c);
+    if (typeof key === "string" && !reflagged) {
+      existing.set(key, c);
+      keyById.set(docId(c), key);
+    } else unkeyed.set(docId(c), c);
   }
   const wanted = new Set(req.combatants.map((c) => c.key));
   const removals = [...existing]
@@ -432,6 +543,7 @@ export const combatSyncV1: Procedure = async (payload) => {
   );
   const creates: Dict[] = [];
   const updates: Dict[] = [];
+  let activeDeleted = false;
   for (const entry of req.combatants) {
     let current = existing.get(entry.key);
     let adopt = false;
@@ -442,15 +554,21 @@ export const combatSyncV1: Procedure = async (payload) => {
     if (current) {
       const data = existingCombatantData(
         entry,
+        writtenByKey.get(entry.key),
         current,
         scene,
         usedTokens,
         warnings,
       );
       // An adopted combatant is keyed in place: never a second combatant.
-      if (adopt)
+      if (adopt) {
+        keyById.set(docId(current), entry.key);
         data.flags = { [MODULE_ID]: { [FLAG_KEYS.combatantKey]: entry.key } };
+      }
       updates.push({ _id: docId(current), ...data });
+    } else if (writtenByKey.has(entry.key)) {
+      // Foundry had it and has it no more: the Gamemaster deleted it there.
+      activeDeleted ||= entry.key === req.activeKey;
     } else {
       const data = combatantData(entry, scene, usedTokens, warnings);
       creates.push({
@@ -475,7 +593,24 @@ export const combatSyncV1: Procedure = async (payload) => {
   // index is read from its order after the initiatives landed.
   const turns = combat.setupTurns?.() ?? combat.turns ?? [];
   let turn: number | null = turns.length ? 0 : null;
-  if (req.activeKey !== null) {
+  const activeKey = round >= 1 ? (keyById.get(queue[0]) ?? null) : null;
+  // A started Combat without a current combatant (a write that stopped
+  // halfway) has no turn of its own to keep.
+  const keepsTurn =
+    (round < 1 || queue.length > 0) &&
+    (activeDeleted ||
+      foundryKeeps(
+        turnValue({ round, activeKey }),
+        turnValue(asked),
+        written ? turnValue(written) : undefined,
+      ));
+  if (keepsTurn) {
+    // The same combatant, whatever its index is now, else the one after it.
+    const held = queue
+      .map((id) => turns.findIndex((c) => docId(c) === id))
+      .find((index) => index >= 0);
+    turn = queue.length ? (held ?? turn) : null;
+  } else if (req.activeKey !== null) {
     const index = turns.findIndex(
       (c) => flagValue(c, FLAG_KEYS.combatantKey) === req.activeKey,
     );
@@ -494,11 +629,12 @@ export const combatSyncV1: Procedure = async (payload) => {
   // `turnEvents: false`: the app already ran its own turn effects.
   await combat.update(
     {
-      round: req.round,
+      round: keepsTurn ? round : req.round,
       turn,
       [`flags.${MODULE_ID}.${FLAG_KEYS.combatSync}`]: {
         ...result,
         combatId: req.combatId,
+        written: asked,
       },
     },
     { turnEvents: false },

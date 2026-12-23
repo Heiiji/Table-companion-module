@@ -8,6 +8,8 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- A combat played in Foundry is no longer rewound by the companion app. When the app sends its combat again without having seen what changed in Foundry, for example after it was closed or the phone was locked, the round and turn, the initiatives, the names and the hidden or revealed combatants changed in Foundry now stay. What the app itself changed is still written.
+- A combatant deleted in Foundry no longer comes back with the companion app's next change.
 - A character, a combat or a journal page no longer stays stuck in Foundry until the Gamemaster reloads the page when a short connection drop swallowed Foundry's answer to a change. The next change from the companion app goes through after a minute at most.
 - When a combat started in the companion app holds several combatants of one Actor, such as three goblins, each is now linked to its own token on the scene. They all pointed at the first one, so the turn marker always showed the same goblin.
 
