@@ -14,6 +14,7 @@ import {
 import { registerBuiltinProcedures } from "./procedures/index.js";
 import { scheduleCompendiumWarmup } from "./procedures/compendium.js";
 import { startCombatStateWatcher } from "./procedures/combatSyncState.js";
+import { startDnd5eMaximumWatcher } from "./procedures/dnd5eResources.js";
 import { startDisplayListener } from "./procedures/display.js";
 import { stripDuplicatedBinding } from "./procedures/upsertShared.js";
 import { Channel } from "./rpc/channel.js";
@@ -182,6 +183,9 @@ Hooks.once("ready", () => {
   // GM clients: the Combats of the world pushed to the backend on each change
   // (only the elected responder ever sends).
   if (channel && game.user?.isGM) startCombatStateWatcher(channel);
+  // GM clients: the prepared maximum hit points of each Fifth Edition character
+  // recorded on its Actor (only the elected responder ever writes).
+  if (channel && game.user?.isGM) startDnd5eMaximumWatcher();
   // Every client listens for player-facing projector broadcasts (the responder
   // renders locally and rebroadcasts; peers render here). Inert until a display is
   // pushed — no-op on standalone tables and tables that never use the feature.

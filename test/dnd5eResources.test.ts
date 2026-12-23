@@ -1,10 +1,11 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dnd5eResourcesV1,
+  startDnd5eMaximumWatcher,
   validateDnd5eActorResourcesV1,
   type Dnd5eActorResourcesV1,
 } from "../src/procedures/dnd5eResources.js";
-import { MODULE_ID } from "../src/constants.js";
+import { MODULE_ID, SETTING_AGENT_USER } from "../src/constants.js";
 import { setAgentTableGate } from "../src/procedures/upsertShared.js";
 import { RpcError } from "../src/rpc/errors.js";
 import { applyUpdate, hasFixturePath } from "./support/actorUpsertHarness.js";
@@ -1152,6 +1153,251 @@ describe("dnd5e.resources.v1 base on a counter dnd5e caps", () => {
   });
 });
 
+describe("the prepared maximum, kept in the flag", () => {
+  const handlers: Record<string, Array<() => void>> = {};
+  const fire = (hook: string) => handlers[hook]?.forEach((fn) => fn());
+
+  /** Starts the watcher as a Gamemaster's tab does. Each Actor update fires its
+   * hook, as Foundry does. */
+  function watch(
+    actors: FakeCharacter[],
+    { responder = true, paired = true, ...world } = {} as {
+      responder?: boolean;
+      paired?: boolean;
+    } & Parameters<typeof stubWorld>[1],
+  ) {
+    for (const actor of actors) {
+      const write = actor.update.getMockImplementation()!;
+      actor.update.mockImplementation(async (changes) => {
+        await write(changes);
+        fire("updateActor");
+      });
+    }
+    const role = (now: { responder: boolean; paired: boolean }) => {
+      stubWorld(actors, world);
+      const { game } = globalThis as unknown as {
+        game: { user: object; users: object; settings: { get: unknown } };
+      };
+      game.users = { activeGM: now.responder ? game.user : { id: "gm2" } };
+      const get = game.settings.get as (ns: string, key: string) => unknown;
+      game.settings.get = (ns: string, key: string) =>
+        key === SETTING_AGENT_USER ? (now.paired ? "comp" : "") : get(ns, key);
+    };
+    role({ responder, paired });
+    startDnd5eMaximumWatcher();
+    return role;
+  }
+
+  const hpOf = (actor: FakeCharacter) =>
+    (actor.system.attributes as { hp: Record<string, unknown> }).hp;
+  const settle = () => vi.advanceTimersByTimeAsync(3000);
+  const only = (value: unknown) => ({ [FLAG]: { hpEffectiveMax: value } });
+
+  beforeEach(() => {
+    for (const hook of Object.keys(handlers)) delete handlers[hook];
+    vi.useFakeTimers();
+    vi.stubGlobal("Hooks", {
+      on: (hook: string, fn: () => void) => {
+        (handlers[hook] ??= []).push(fn);
+        return 0;
+      },
+    });
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("is written at start on the characters that differ, one after the other, then nothing at rest", async () => {
+    const actors = Array.from({ length: 30 }, (_, i) => {
+      const actor = fakeCharacter();
+      actor.id = `dnd5eActor${String(i).padStart(6, "0")}`;
+      return actor;
+    });
+    for (const actor of actors.slice(3))
+      (actor.flags[MODULE_ID] as Record<string, unknown>).dnd5eResourcesV1 = {
+        hpEffectiveMax: 20,
+      };
+    const npc = fakeCharacter();
+    npc.type = "npc";
+    let running = 0;
+    let most = 0;
+    for (const actor of actors) {
+      const write = actor.update.getMockImplementation()!;
+      actor.update.mockImplementation(async (changes) => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        await write(changes);
+        running--;
+      });
+    }
+    watch([npc, ...actors]);
+    await settle();
+    expect(actors.slice(0, 3).map((actor) => actor.updates)).toEqual([
+      [only(20)],
+      [only(20)],
+      [only(20)],
+    ]);
+    expect(most).toBe(1);
+    for (const actor of [npc, ...actors.slice(3)])
+      expect(actor.update).not.toHaveBeenCalled();
+    await settle();
+    expect(actors[0].updates).toHaveLength(1);
+  });
+
+  it.each([
+    ["Aid cast", "createActiveEffect", 25],
+    ["Aid ended", "deleteActiveEffect", 15],
+    ["an effect switched off or expired", "updateActiveEffect", 15],
+    ["a level gained", "updateItem", 28],
+    ["an item given", "createItem", 25],
+    ["an item taken", "deleteItem", 15],
+    ["a temporary maximum typed", "updateActor", 30],
+    ["a character brought in", "createActor", 25],
+    ["the world linked again", "updateSetting", 25],
+  ])("follows %s", async (_label, hook, maximum) => {
+    const actor = fakeCharacter();
+    await run(actor, request({ hp: 12 }));
+    const before = structuredClone(flagOf(actor));
+    watch([actor]);
+    await settle();
+    expect(actor.updates).toHaveLength(1);
+
+    // Foundry calls the hook of an effect before it prepares the Actor again.
+    fire(hook);
+    hpOf(actor).effectiveMax = maximum;
+    await settle();
+    expect(actor.updates.slice(1)).toEqual([only(maximum)]);
+    expect(flagOf(actor)).toEqual({ ...before, hpEffectiveMax: maximum });
+  });
+
+  it("writes once for a burst of changes, and nothing when the number is the same", async () => {
+    const actor = fakeCharacter();
+    watch([actor]);
+    await settle();
+    actor.updates.length = 0;
+    hpOf(actor).effectiveMax = 25;
+    fire("createActiveEffect");
+    await vi.advanceTimersByTimeAsync(200);
+    fire("updateActor");
+    await vi.advanceTimersByTimeAsync(200);
+    expect(actor.updates).toEqual([]);
+    hpOf(actor).effectiveMax = 30;
+    fire("updateActor");
+    await settle();
+    expect(actor.updates).toEqual([only(30)]);
+    fire("updateItem");
+    await settle();
+    expect(actor.updates).toHaveLength(1);
+  });
+
+  it("removes a maximum Foundry no longer prepares, and never writes an unknown one", async () => {
+    const actor = fakeCharacter();
+    hpOf(actor).effectiveMax = undefined;
+    watch([actor]);
+    await settle();
+    expect(actor.update).not.toHaveBeenCalled();
+    hpOf(actor).effectiveMax = 20;
+    fire("updateActor");
+    await settle();
+    expect(flagOf(actor)).toEqual({ hpEffectiveMax: 20 });
+    hpOf(actor).effectiveMax = undefined;
+    fire("updateActor");
+    await settle();
+    expect(flagOf(actor)).toEqual({});
+  });
+
+  it("is written by the paired responder alone, also once it becomes so", async () => {
+    const actor = fakeCharacter();
+    const role = watch([actor], { responder: false });
+    await settle();
+    role({ responder: true, paired: false });
+    fire("userConnected");
+    await settle();
+    expect(actor.update).not.toHaveBeenCalled();
+    // The pairing is recorded in a world setting.
+    role({ responder: true, paired: true });
+    fire("createSetting");
+    await settle();
+    expect(actor.updates).toEqual([only(20)]);
+
+    hpOf(actor).effectiveMax = 25;
+    role({ responder: false, paired: true });
+    fire("updateActor");
+    await settle();
+    expect(actor.updates).toHaveLength(1);
+    role({ responder: true, paired: true });
+    fire("userConnected");
+    await settle();
+    expect(actor.updates.at(-1)).toEqual(only(25));
+  });
+
+  it.each(["pf2e", "knight"])("does nothing in a %s world", async (id) => {
+    const actor = fakeCharacter();
+    watch([actor], { id });
+    await settle();
+    expect(handlers).toEqual({});
+    expect(actor.update).not.toHaveBeenCalled();
+  });
+
+  it("alone is no applied write: the next write completes the record", async () => {
+    const actor = fakeCharacter();
+    watch([actor]);
+    await settle();
+    expect(flagOf(actor)).toEqual({ hpEffectiveMax: 20 });
+    expect(
+      await dnd5eResourcesV1(
+        request({ sequence: 1, hp: 9, base: { hp: 12 } }),
+        {} as never,
+      ),
+    ).toMatchObject({ appliedRevision: 1, hpEffectiveMax: 20 });
+    expect(flagOf(actor)).toMatchObject({
+      schemaVersion: 1,
+      appliedRevision: 1,
+      hpEffectiveMax: 20,
+      written: { hp: 9 },
+    });
+    await settle();
+    expect(actor.updates).toHaveLength(2);
+  });
+
+  it("waits for a request being applied", async () => {
+    const actor = fakeCharacter();
+    watch([actor]);
+    await settle();
+    actor.updates.length = 0;
+    const toggle = actor.toggleStatusEffect.getMockImplementation()!;
+    actor.toggleStatusEffect.mockImplementation(async (id, options) => {
+      await toggle(id, options);
+      hpOf(actor).effectiveMax = 25;
+      fire("createActiveEffect");
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    });
+    const applied = dnd5eResourcesV1(
+      request({ hp: 9, conditions: ["prone"] }),
+      {} as never,
+    );
+    await vi.waitFor(() => expect(actor.toggles).toHaveLength(1));
+    await vi.advanceTimersByTimeAsync(900);
+    expect(actor.updates).toEqual([]);
+    await settle();
+    expect(await applied).toMatchObject({ hpEffectiveMax: 25 });
+    expect(actor.updates).toHaveLength(1);
+    expect(actor.updates[0]).toMatchObject({
+      "system.attributes.hp.value": 9,
+      [FLAG]: { appliedRevision: 3, hpEffectiveMax: 25 },
+    });
+  });
+
+  it("goes on with the other characters after a refused write", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const first = fakeCharacter();
+    const second = fakeCharacter();
+    second.id = "dnd5eActor000002";
+    first.update.mockRejectedValueOnce(new Error("gone"));
+    watch([first, second]);
+    await settle();
+    expect(second.updates).toEqual([only(20)]);
+  });
+});
+
 describe("dnd5e.resources.v1 on the sanitized dnd5e 6.0.6 character", () => {
   it("writes only paths the character's data model has", async () => {
     const actor = fakeCharacter(
@@ -1222,6 +1468,22 @@ describe("with the backend's table gate", () => {
       previous: [{ tableId: "table-2", characterId: "character-9" }],
     });
     expect(flags.dnd5eResourcesV1).toMatchObject({ appliedRevision: 3 });
+  });
+
+  it("takes over an Actor whose record holds the maximum alone", async () => {
+    setAgentTableGate(true);
+    const actor = fakeCharacter();
+    const flags = bind(actor, {
+      tableId: "table-2",
+      characterId: "character-9",
+    });
+    flags.dnd5eResourcesV1 = { hpEffectiveMax: 25 };
+    await run(actor, request({ hp: 5 }));
+    expect(flags.binding).toMatchObject({ tableId: "table-1" });
+    expect(flags.dnd5eResourcesV1).toMatchObject({
+      appliedRevision: 3,
+      hpEffectiveMax: 20,
+    });
   });
 
   it("takes back an Actor whose history names this character", async () => {

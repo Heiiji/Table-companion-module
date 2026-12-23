@@ -1,8 +1,17 @@
 import { MODULE_ID } from "../constants.js";
-import { deletionEntry, dnd5eRulesVersion } from "../foundry/runtime.js";
+import {
+  deletionEntry,
+  dnd5eRulesVersion,
+  foundryHooks,
+  gameActors,
+} from "../foundry/runtime.js";
 import { RpcError } from "../rpc/errors.js";
 import type { Procedure } from "../rpc/registry.js";
+import { serialByKey } from "../rpc/serial.js";
+import { isResponder } from "../setup/election.js";
+import { pairedAgentUserId } from "../setup/identity.js";
 import { canonicalize } from "../util/canonicalJson.js";
+import { log } from "../util/log.js";
 import {
   DND5E_RESOURCES_REQUIREMENT,
   FLAG_KEYS,
@@ -15,6 +24,7 @@ import {
   contentsOf,
   docId,
   finiteAt,
+  flagValue,
   hasPath,
   integer,
   invalid,
@@ -326,6 +336,14 @@ function effectiveMaxOf(
     : { hpEffectiveMax: Math.max(0, Math.floor(max)) };
 }
 
+/** The flag member that records `max`. Foundry merges the stored flag: an
+ * unknown maximum must be deleted, or the previous one would stay. */
+function maximumMember(max: number | undefined): Dict {
+  return max === undefined
+    ? Object.fromEntries([deletionEntry("hpEffectiveMax")])
+    : { hpEffectiveMax: max };
+}
+
 /** The `hpEffectiveMax` a stored flag recorded, when well-formed. */
 function storedEffectiveMax(flag: Dict): { hpEffectiveMax?: number } {
   const max = flag.hpEffectiveMax;
@@ -424,6 +442,10 @@ function counterPatch(
   return patch;
 }
 
+/** One write of this file at a time per Actor: the watcher below must not
+ * touch the flag between the conditions and the counters of a request. */
+const onActor = serialByKey();
+
 export const dnd5eResourcesV1: Procedure = async (payload) => {
   const req = validateDnd5eActorResourcesV1(payload);
   assertLaneAuthority(
@@ -431,10 +453,16 @@ export const dnd5eResourcesV1: Procedure = async (payload) => {
     supportsDnd5eResourcesV1Runtime,
     DND5E_RESOURCES_REQUIREMENT,
   );
-  const digest = await canonicalDigest(req);
   const actor = await linkedActor(req, ACTOR_TYPE);
-  const id = docId(actor);
+  return onActor(docId(actor), () => applyResources(actor, req));
+};
 
+async function applyResources(
+  actor: ActorLike,
+  req: Dnd5eActorResourcesV1,
+): Promise<Dnd5eResourcesResultV1> {
+  const digest = await canonicalDigest(req);
+  const id = docId(actor);
   const stored = parseStoredResult(actor, FLAG_KEYS.dnd5eResources);
   const previous = stored?.result ?? null;
   if (
@@ -450,7 +478,7 @@ export const dnd5eResourcesV1: Procedure = async (payload) => {
       ...previous,
       warnings: [...previous.warnings],
       ...storedEffectiveMax(stored!.flag),
-    } satisfies Dnd5eResourcesResultV1;
+    };
 
   // The app bounds the hit points it reads by the last maximum it was told, so
   // a base may also name the capped number.
@@ -521,12 +549,8 @@ export const dnd5eResourcesV1: Procedure = async (payload) => {
   const flagWith = (state: ReturnType<typeof stateWith>): Dict => ({
     [`flags.${MODULE_ID}.${FLAG_KEYS.dnd5eResources}`]: {
       ...result,
-      ...state,
-      // Foundry merges the stored flag: an absent maximum must be deleted, or
-      // the previous pass's would still answer a replay.
-      ...(state.hpEffectiveMax === undefined
-        ? Object.fromEntries([deletionEntry("hpEffectiveMax")])
-        : {}),
+      ...maximumMember(state.hpEffectiveMax),
+      written: state.written,
       contentDigest,
     },
   });
@@ -543,7 +567,7 @@ export const dnd5eResourcesV1: Procedure = async (payload) => {
 
   // Foundry may prepare another value than the one sent (an Active Effect on
   // the maximum): the flag alone is corrected. A stop before this leaves the
-  // prediction for a replay, until the next write.
+  // prediction for a replay, until the watcher below or the next write.
   // dnd5e 6.0.x prepares `attributes.exhaustion` from the exhaustion effect,
   // which its update hook moves without awaiting: the prepared value still
   // lags here, so the sent level stands.
@@ -553,4 +577,72 @@ export const dnd5eResourcesV1: Procedure = async (payload) => {
   );
   if (canonicalize(actual) !== predicted) await actor.update(flagWith(actual));
   return { ...result, ...effectiveMaxOf(actor) };
-};
+}
+
+/** The update that brings the recorded maximum to the prepared one; undefined
+ * when they agree. */
+function maximumUpdate(actor: ActorLike): Dict | undefined {
+  const { hpEffectiveMax } = effectiveMaxOf(actor);
+  const flag = flagValue(actor, FLAG_KEYS.dnd5eResources);
+  if (valueAt(flag, "hpEffectiveMax") === hpEffectiveMax) return undefined;
+  return {
+    [`flags.${MODULE_ID}.${FLAG_KEYS.dnd5eResources}`]:
+      maximumMember(hpEffectiveMax),
+  };
+}
+
+/** Everything that moves the prepared maximum is one of these writes: the
+ * Actor (temporary maximum, abilities), its effects, its items (class levels,
+ * an equipped item's own effect). Foundry 14 records an expired effect on the
+ * effect itself. The pairing is a world setting. */
+const MAXIMUM_HOOKS = [
+  "createActor",
+  "updateActor",
+  "createActiveEffect",
+  "updateActiveEffect",
+  "deleteActiveEffect",
+  "createItem",
+  "updateItem",
+  "deleteItem",
+  "createSetting",
+  "updateSetting",
+];
+const DEBOUNCE_MS = 250;
+
+/**
+ * Keep the prepared maximum of every character in its result flag, where the
+ * companion apps read it: dnd5e never stores it, and a write of theirs is not
+ * the only thing that moves it (the Aid spell cast in Foundry). From the
+ * elected responder only and once paired, one Actor after the other, and only
+ * where the number differs. A flag that holds nothing else is no applied write
+ * (`parseStoredResult`); the next one completes it. Debounced, for bursts and
+ * because Foundry calls the hooks of an effect before it prepares its Actor
+ * again. Also run shortly after start and when a user (dis)connects (a new
+ * responder takes over).
+ */
+export function startDnd5eMaximumWatcher(): void {
+  if (!supportsDnd5eResourcesV1Runtime()) return;
+  const compare = async () => {
+    if (!isResponder() || !pairedAgentUserId()) return;
+    for (const actor of contentsOf(gameActors())) {
+      if (actor.type !== ACTOR_TYPE || !maximumUpdate(actor)) continue;
+      try {
+        await onActor(docId(actor), async () => {
+          const update = maximumUpdate(actor);
+          if (update) await actor.update(update);
+        });
+      } catch (err) {
+        log.warn("could not record the maximum hit points of an Actor", err);
+      }
+    }
+  };
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = (delay = DEBOUNCE_MS) => {
+    clearTimeout(timer);
+    timer = setTimeout(() => void compare(), delay);
+  };
+  const hooks = foundryHooks();
+  for (const hook of MAXIMUM_HOOKS) hooks?.on(hook, () => schedule());
+  hooks?.on("userConnected", () => schedule(1000));
+  schedule(1000);
+}
