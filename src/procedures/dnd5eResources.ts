@@ -23,6 +23,7 @@ import {
   liveSequence,
   parseStoredResult,
   record,
+  recordedFields,
   supportsDnd5eResourcesV1Runtime,
   valueAt,
   writtenFields,
@@ -279,6 +280,24 @@ function counterPath(field: string): string | undefined {
     : COUNTER_PATHS[field];
 }
 
+/** The counters dnd5e caps each time it prepares the Actor (source-derived,
+ * dnd5e 6.0.6): hit points at the effective maximum (templates/attributes.mjs
+ * L472), pact slots at theirs (spellcasting-model.mjs `prepareSlots`). The
+ * stored number stays above the cap, when a temporary maximum ends for
+ * instance, and it is the one the app reads. */
+const CAPPED_PATHS = new Set(["attributes.hp.value", "spells.pact.value"]);
+
+/** What Foundry holds at `path`: the stored number of a capped counter, the
+ * prepared value otherwise. Exhaustion must stay the prepared one: the token's
+ * status menu moves the effect it comes from, never the stored number. */
+function heldAt(actor: ActorLike, path: string): unknown {
+  return (
+    (CAPPED_PATHS.has(path)
+      ? valueAt(actor, `_source.system.${path}`)
+      : undefined) ?? valueAt(actor.system, path)
+  );
+}
+
 /** Foundry's current value of a `base` field, in the request's terms. */
 function currentCounter(actor: ActorLike, field: string): unknown {
   if (field === "conditions") return [...currentConditions(actor)].sort();
@@ -286,7 +305,7 @@ function currentCounter(actor: ActorLike, field: string): unknown {
   if (field === "exhaustion" && dnd5eRulesVersion() === "legacy")
     return undefined;
   const path = counterPath(field);
-  return path === undefined ? undefined : valueAt(actor.system, path);
+  return path === undefined ? undefined : heldAt(actor, path);
 }
 
 /** source-derived (dnd5e 6.0.6, data/actor/templates/attributes.mjs L471):
@@ -315,7 +334,7 @@ function storedEffectiveMax(flag: Dict): { hpEffectiveMax?: number } {
     : {};
 }
 
-/** The `actor.update` keys whose value differs from the prepared Actor. */
+/** The `actor.update` keys whose value differs from what the Actor holds. */
 function counterPatch(
   actor: ActorLike,
   req: Dnd5eActorResourcesV1,
@@ -323,7 +342,7 @@ function counterPatch(
 ): Dict {
   const patch: Dict = {};
   const set = (path: string, value: number | boolean) => {
-    if (valueAt(actor.system, path) !== value) patch[`system.${path}`] = value;
+    if (heldAt(actor, path) !== value) patch[`system.${path}`] = value;
   };
   // source-derived (dnd5e 6.0.6): `attributes.hp.tempmax`, written in the same
   // update; the hit point ceiling below is the effective maximum after it.
@@ -433,10 +452,16 @@ export const dnd5eResourcesV1: Procedure = async (payload) => {
       ...storedEffectiveMax(stored!.flag),
     } satisfies Dnd5eResourcesResultV1;
 
+  // The app bounds the hit points it reads by the last maximum it was told, so
+  // a base may also name the capped number.
+  const base = recordedFields(req.base);
   assertBase(
     req,
     req.base,
-    (field) => currentCounter(actor, field),
+    (field) =>
+      valueAt(actor.system, counterPath(field) ?? "") === base[field]
+        ? base[field]
+        : currentCounter(actor, field),
     stored?.flag.written,
   );
   const warnings: string[] = [];

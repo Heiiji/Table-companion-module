@@ -772,48 +772,66 @@ describe("dnd5e.resources.v1 hpEffectiveMax", () => {
 
 /** What dnd5e does around an update (source-derived, dnd5e 6.0.6,
  * data/actor/templates/attributes.mjs): preUpdateHP zeroes the death saves of
- * a character healed up from 0 hit points, and the effective maximum is
- * prepared again as `max + tempmax`, the hit points capped by it. `bonus` is
- * an Active Effect's on the maximum. */
-function likeDnd5e(actor: FakeCharacter, prepared: { bonus?: number } = {}) {
-  const attributes = actor.system.attributes as {
-    hp: Record<string, number>;
-    death: Record<string, number>;
+ * a character healed up from 0 hit points, and the Actor is prepared again
+ * from its stored data (`_source`): the effective maximum is `max + tempmax`,
+ * and it caps the prepared hit points, not the stored ones; the pact slots are
+ * capped at their maximum the same way. `bonus` is an Active Effect's on the
+ * maximum. */
+function likeDnd5e(actor: FakeCharacter, { bonus = 0 } = {}) {
+  type Prepared = {
+    attributes: { hp: Record<string, number>; death: Record<string, number> };
+    spells: { pact: Record<string, number> };
   };
+  const prepared = actor.system as Prepared;
+  const stored = structuredClone(prepared);
+  Object.assign(actor, { _source: { system: stored } });
   const write = actor.update.getMockImplementation()!;
   actor.update.mockImplementation(async (changes) => {
     const healed =
-      attributes.hp.value <= 0 &&
+      prepared.attributes.hp.value <= 0 &&
       Number(changes["system.attributes.hp.value"]) > 0;
     await write(changes);
+    applyUpdate({ system: stored, flags: {} }, changes);
     // Foundry expands the dotted keys of the object it is given, in place.
-    const sent = changes[FLAG] as { written: Record<string, unknown> };
-    const expanded = {};
-    applyUpdate(expanded, sent.written);
-    for (const key of Object.keys(sent.written)) delete sent.written[key];
-    Object.assign(sent.written, expanded);
-    if (healed) Object.assign(attributes.death, { success: 0, failure: 0 });
-    attributes.hp.effectiveMax = Math.max(
-      attributes.hp.max + attributes.hp.tempmax + (prepared.bonus ?? 0),
-      0,
-    );
-    attributes.hp.value = Math.min(
-      attributes.hp.value,
-      attributes.hp.effectiveMax,
-    );
+    const sent = changes[FLAG] as
+      { written: Record<string, unknown> } | undefined;
+    if (sent) {
+      const expanded = {};
+      applyUpdate(expanded, sent.written);
+      for (const key of Object.keys(sent.written)) delete sent.written[key];
+      Object.assign(sent.written, expanded);
+    }
+    if (healed) {
+      const none = { success: 0, failure: 0 };
+      Object.assign(prepared.attributes.death, none);
+      Object.assign(stored.attributes.death, none);
+    }
+    const { hp } = prepared.attributes;
+    hp.effectiveMax = Math.max(hp.max + hp.tempmax + bonus, 0);
+    hp.value = Math.min(stored.attributes.hp.value, hp.effectiveMax);
+    const { pact } = prepared.spells;
+    pact.value = Math.min(stored.spells.pact.value, pact.max);
   });
-  return attributes;
+  return {
+    prepared,
+    stored,
+    /** A Gamemaster's edit in Foundry, left out of the lane's updates. */
+    edit: async (changes: Record<string, unknown>) => {
+      await actor.update(changes);
+      actor.updates.pop();
+    },
+  };
 }
 
 describe("dnd5e.resources.v1 values and result flag together", () => {
   it("shows a reader no value without the sequence that wrote it", async () => {
     const actor = fakeCharacter();
-    const attributes = likeDnd5e(actor);
+    const { stored } = likeDnd5e(actor);
     const write = actor.update.getMockImplementation()!;
     const seen: unknown[] = [];
     actor.update.mockImplementation(async (changes) => {
       await write(changes);
-      seen.push([attributes.hp.value, flagOf(actor)?.appliedRevision]);
+      seen.push([stored.attributes.hp.value, flagOf(actor)?.appliedRevision]);
     });
     // Two quick hits, the second sent on a base from before the first.
     await run(actor, request({ sequence: 1, hp: 10, base: { hp: 12 } }));
@@ -838,14 +856,17 @@ describe("dnd5e.resources.v1 values and result flag together", () => {
 
   it("records the death saves dnd5e zeroes on a heal from 0, in the same update", async () => {
     const actor = fakeCharacter();
-    const attributes = likeDnd5e(actor);
-    attributes.hp.value = 0;
-    attributes.death = { success: 1, failure: 2 };
+    const { stored, edit } = likeDnd5e(actor);
+    await edit({
+      "system.attributes.hp.value": 0,
+      "system.attributes.death.success": 1,
+      "system.attributes.death.failure": 2,
+    });
     await run(
       actor,
       request({ hp: 5, deathSaves: { success: 1, failure: 2 } }),
     );
-    expect(attributes.death).toEqual({ success: 0, failure: 0 });
+    expect(stored.attributes.death).toMatchObject({ success: 0, failure: 0 });
     expect(flagOf(actor).written).toEqual({
       hp: 5,
       deathSaves: { success: 0, failure: 0 },
@@ -862,7 +883,8 @@ describe("dnd5e.resources.v1 values and result flag together", () => {
     expect(flagOf(actor)).toMatchObject({
       appliedRevision: 3,
       hpEffectiveMax: 22,
-      written: { hp: 22, hpTempMax: 4 },
+      // The stored number, which is the one the app reads.
+      written: { hp: 24, hpTempMax: 4 },
     });
     expect(actor.updates).toHaveLength(2);
     expect(Object.keys(actor.updates[1])).toEqual([FLAG]);
@@ -884,7 +906,7 @@ describe("dnd5e.resources.v1 values and result flag together", () => {
 
   it("after a stop before the correction, replays the prediction, and the next write repairs it", async () => {
     const actor = fakeCharacter();
-    const attributes = likeDnd5e(actor, { bonus: -2 });
+    const { stored } = likeDnd5e(actor, { bonus: -2 });
     const write = actor.update.getMockImplementation()!;
     actor.update.mockImplementationOnce(write);
     actor.update.mockImplementationOnce(async () => {
@@ -892,24 +914,20 @@ describe("dnd5e.resources.v1 values and result flag together", () => {
     });
     const req = request({ sequence: 1, hp: 24, hpTempMax: 4 });
     await expect(run(actor, req)).rejects.toThrow("socket lost");
-    expect(attributes.hp.value).toBe(22);
+    expect(stored.attributes.hp.value).toBe(24);
 
-    // Stale until the next write: the maximum and the written hit points.
+    // Stale until the next write: the maximum.
     expect(await run(actor, req)).toMatchObject({
       appliedRevision: 1,
       hpEffectiveMax: 24,
     });
     expect(actor.update).toHaveBeenCalledTimes(2);
 
-    // Foundry's 22 is not what the flag recorded: a base from before the
-    // first write is refused, one that saw it goes through.
-    const next = { sequence: 2, hp: 20, hpTempMax: 4 };
-    await rejects(
-      run(actor, request({ ...next, base: { hp: 12 } })),
-      "base_conflict",
-    );
     expect(
-      await run(actor, request({ ...next, base: { hp: 22 } })),
+      await run(
+        actor,
+        request({ sequence: 2, hp: 20, hpTempMax: 4, base: { hp: 12 } }),
+      ),
     ).toMatchObject({ hpEffectiveMax: 22 });
     expect(flagOf(actor)).toMatchObject({
       appliedRevision: 2,
@@ -1046,6 +1064,91 @@ describe("dnd5e.resources.v1 base (compare-and-set)", () => {
       run(actor, request({ sequence: 5, hp: 6, base: { hp: 12 } })),
       "base_conflict",
     );
+  });
+});
+
+describe("dnd5e.resources.v1 base on a counter dnd5e caps", () => {
+  /** A temporary maximum of +10 that ended while the character held 30 hit
+   * points: 30 stored, 20 prepared (the maximum), 30 on the app's side. */
+  async function endedTemporaryMaximum() {
+    const actor = fakeCharacter();
+    const foundry = likeDnd5e(actor);
+    await foundry.edit({
+      "system.attributes.hp.tempmax": 10,
+      "system.attributes.hp.value": 30,
+    });
+    await foundry.edit({ "system.attributes.hp.tempmax": 0 });
+    expect(foundry.stored.attributes.hp.value).toBe(30);
+    expect(foundry.prepared.attributes.hp.value).toBe(20);
+    return { actor, ...foundry };
+  }
+
+  it("accepts the stored hit points after a temporary maximum ended, and later writes too", async () => {
+    const { actor, stored } = await endedTemporaryMaximum();
+    const base = { hp: 30, conditions: [] };
+    const first = await run(
+      actor,
+      request({ sequence: 1, hp: 30, conditions: ["prone"], base }),
+    );
+    expect(first).toMatchObject({
+      hpEffectiveMax: 20,
+      warnings: ["resource_clamped:hp"],
+    });
+    expect(held(actor)).toEqual(["prone"]);
+    expect(stored.attributes.hp.value).toBe(20);
+    expect(flagOf(actor).written).toMatchObject({ hp: 20 });
+
+    // Sent before the first one's result came back, then after it.
+    await run(actor, request({ sequence: 2, hp: 18, base: { hp: 30 } }));
+    await run(actor, request({ sequence: 3, hp: 17, base: { hp: 18 } }));
+    expect(stored.attributes.hp.value).toBe(17);
+  });
+
+  it("still refuses when Foundry's hit points really moved", async () => {
+    const { actor, stored, edit } = await endedTemporaryMaximum();
+    await edit({ "system.attributes.hp.value": 15 });
+    await rejects(
+      run(actor, request({ hp: 30, base: { hp: 30 } })),
+      "base_conflict",
+    );
+    expect(stored.attributes.hp.value).toBe(15);
+    expect(actor.updates).toHaveLength(0);
+  });
+
+  it("accepts the capped hit points as a base, and stores the ones it writes", async () => {
+    const { actor, stored, prepared, edit } = await endedTemporaryMaximum();
+    await run(actor, request({ hp: 20, base: { hp: 20 } }));
+    expect(stored.attributes.hp.value).toBe(20);
+    // The old 30 does not come back with the next temporary maximum.
+    await edit({ "system.attributes.hp.tempmax": 10 });
+    expect(prepared.attributes.hp.value).toBe(20);
+  });
+
+  it("accepts the stored pact slots above a maximum that went down", async () => {
+    const actor = fakeCharacter();
+    const { stored, prepared, edit } = likeDnd5e(actor);
+    await edit({ "system.spells.pact.value": 2 });
+    prepared.spells.pact.max = 1;
+    prepared.spells.pact.value = 1;
+    const slots = { ...ALL_SLOTS, pact: 2 };
+    await run(actor, request({ hp: 9, slots, base: { hp: 12, slots } }));
+    expect(stored.attributes.hp.value).toBe(9);
+    expect(stored.spells.pact.value).toBe(1);
+  });
+
+  it("compares exhaustion with its effect's level, never the stored number", async () => {
+    const actor = fakeCharacter();
+    likeDnd5e(actor);
+    // The token's status menu moves the effect alone.
+    (actor.system.attributes as Record<string, unknown>).exhaustion = 3;
+    await rejects(
+      run(actor, request({ exhaustion: 1, base: { exhaustion: 0 } })),
+      "base_conflict",
+    );
+    await run(actor, request({ exhaustion: 1, base: { exhaustion: 3 } }));
+    expect(counters(actor.updates.at(-1))).toEqual({
+      "system.attributes.exhaustion": 1,
+    });
   });
 });
 
