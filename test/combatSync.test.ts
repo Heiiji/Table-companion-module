@@ -431,7 +431,7 @@ describe("combat.sync.v1", () => {
     expect(combat.turns[0].name).toBe("Goblin");
   });
 
-  it("links two combatants of one actor, both to the first of its tokens", async () => {
+  it("links each combatant of one actor to a token of its own", async () => {
     const scene = {
       ...SCENE,
       tokens: {
@@ -443,22 +443,41 @@ describe("combat.sync.v1", () => {
     };
     stub({ scene });
     const [, hero] = request().combatants;
-    const result = await apply(
+    const entry = (n: string) => ({ ...hero, key: n, name: n });
+    const tokens = () =>
+      Object.fromEntries(combats[0].list.map((c) => [keyOf(c), c.tokenId]));
+    let result = await apply(
+      request({ activeKey: "a", combatants: [entry("a")] }),
+    );
+    expect(tokens()).toEqual({ a: "tokenHero0000001" });
+    // A later entry skips the token a combatant already has; a third one finds
+    // none left.
+    result = await apply(
       request({
-        activeKey: "hero-a",
-        combatants: [
-          { ...hero, key: "hero-a", name: "Hero A" },
-          { ...hero, key: "hero-b", name: "Hero B", initiative: 3 },
-        ],
+        sequence: 2,
+        activeKey: "a",
+        combatants: [entry("a"), entry("b"), entry("c")],
+      }),
+    );
+    expect(result.warnings).toEqual(["combatant_without_token:c"]);
+    expect(tokens()).toEqual({
+      a: "tokenHero0000001",
+      b: "tokenHero0000002",
+      c: null,
+    });
+    // The token of a combatant this request removes is free again.
+    result = await apply(
+      request({
+        sequence: 3,
+        activeKey: "b",
+        combatants: [entry("b"), entry("d")],
       }),
     );
     expect(result.warnings).toEqual([]);
-    const list = combats[0].list;
-    expect(list.map(keyOf)).toEqual(["hero-a", "hero-b"]);
-    // The request names the actor, not a token: the mirror cannot tell two
-    // tokens of one actor apart, so both take the first.
-    for (const c of list)
-      expect(c).toMatchObject({ actorId: HERO, tokenId: "tokenHero0000001" });
+    expect(tokens()).toEqual({
+      b: "tokenHero0000002",
+      d: "tokenHero0000001",
+    });
   });
 
   it("keeps an initiative rolled in Foundry when the app's entry has none", async () => {

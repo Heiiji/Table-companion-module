@@ -9,6 +9,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 
 - A character, a combat or a journal page no longer stays stuck in Foundry until the Gamemaster reloads the page when a short connection drop swallowed Foundry's answer to a change. The next change from the companion app goes through after a minute at most.
+- When a combat started in the companion app holds several combatants of one Actor, such as three goblins, each is now linked to its own token on the scene. They all pointed at the first one, so the turn marker always showed the same goblin.
 
 ## [0.36.0] - 2026-12-22
 

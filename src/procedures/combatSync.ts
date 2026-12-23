@@ -291,10 +291,12 @@ async function createCombat(combatId: string): Promise<CombatLike> {
   return combat as CombatLike;
 }
 
-/** Combatant fields for one requested entry, plus its warning if any. */
+/** Combatant fields for one requested entry, plus its warning if any. An
+ * Actor with several tokens gives each entry one not in `usedTokens` yet. */
 function combatantData(
   entry: CombatantSyncV1,
   scene: SceneLike | null,
+  usedTokens: Set<string>,
   warnings: string[],
 ): Dict {
   const data: Dict = {
@@ -311,9 +313,10 @@ function combatantData(
   }
   data.actorId = entry.actorId;
   const token = contentsOf<TokenLike>(scene?.tokens).find(
-    (t) => t.actorId === entry.actorId,
+    (t) => t.actorId === entry.actorId && !usedTokens.has(docId(t)),
   );
   if (token && scene) {
+    usedTokens.add(docId(token));
     data.tokenId = docId(token);
     data.sceneId = docId(scene);
   } else {
@@ -336,6 +339,7 @@ function existingCombatantData(
   entry: CombatantSyncV1,
   current: CombatantLike,
   scene: SceneLike | null,
+  usedTokens: Set<string>,
   warnings: string[],
 ): Dict {
   const keepsLink =
@@ -343,7 +347,7 @@ function existingCombatantData(
     (entry.actorId === current.actorId && !!current.tokenId);
   const data: Dict = keepsLink
     ? { name: entry.name, hidden: entry.hidden }
-    : combatantData(entry, scene, warnings);
+    : combatantData(entry, scene, usedTokens, warnings);
   const held = current.initiative;
   if (
     entry.initiative !== null &&
@@ -417,6 +421,15 @@ export const combatSyncV1: Procedure = async (payload) => {
     if (typeof key === "string" && !reflagged) existing.set(key, c);
     else unkeyed.set(docId(c), c);
   }
+  const wanted = new Set(req.combatants.map((c) => c.key));
+  const removals = [...existing]
+    .filter(([key]) => !wanted.has(key))
+    .map(([, c]) => docId(c));
+  const usedTokens = new Set(
+    contentsOf(combat.combatants)
+      .filter((c) => c.tokenId && !removals.includes(docId(c)))
+      .map((c) => c.tokenId!),
+  );
   const creates: Dict[] = [];
   const updates: Dict[] = [];
   for (const entry of req.combatants) {
@@ -427,23 +440,25 @@ export const combatSyncV1: Procedure = async (payload) => {
       adopt = current !== undefined;
     }
     if (current) {
-      const data = existingCombatantData(entry, current, scene, warnings);
+      const data = existingCombatantData(
+        entry,
+        current,
+        scene,
+        usedTokens,
+        warnings,
+      );
       // An adopted combatant is keyed in place: never a second combatant.
       if (adopt)
         data.flags = { [MODULE_ID]: { [FLAG_KEYS.combatantKey]: entry.key } };
       updates.push({ _id: docId(current), ...data });
     } else {
-      const data = combatantData(entry, scene, warnings);
+      const data = combatantData(entry, scene, usedTokens, warnings);
       creates.push({
         ...data,
         flags: { [MODULE_ID]: { [FLAG_KEYS.combatantKey]: entry.key } },
       });
     }
   }
-  const wanted = new Set(req.combatants.map((c) => c.key));
-  const removals = [...existing]
-    .filter(([key]) => !wanted.has(key))
-    .map(([, c]) => docId(c));
   // Foundry keeps the current combatant across a create or delete by emitting
   // its own `update({turn})`, with turn events on. Clearing the turn first
   // leaves it nothing to shift; the final update below sets it quietly.
