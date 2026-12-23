@@ -8,6 +8,8 @@ import {
   CAP_KNIGHT_NPC_RESOURCES,
   CAP_BINDING_RECLAIM,
   CAP_BINDING_TAKEOVER,
+  CAP_COMBAT_STATE_WRITTEN,
+  CAP_COMBAT_SYNC_BASE,
   CAP_KNIGHT_SHEET_GLORY,
   CAP_KNIGHT_SHEET_WRITES,
   CAP_WRITE_BASE,
@@ -31,6 +33,7 @@ import {
   SETTING_AGENT_KEY,
 } from "../constants.js";
 import { CAP_TABLE_GATE, MODULE_ID } from "../constants.js";
+import { setAgentReadsWritten } from "../procedures/combatSyncState.js";
 import { CONSUMABLE_USE_CAPABILITY } from "../procedures/pf2eCard.js";
 import {
   setAgentTableGate,
@@ -295,6 +298,7 @@ export class Channel {
     // The base values ride the lanes that take them.
     if (WRITE_BASE_PROCEDURES.some((proc) => caps.includes(proc)))
       caps.push(CAP_WRITE_BASE);
+    if (caps.includes("combat.sync.v1")) caps.push(CAP_COMBAT_SYNC_BASE);
     // The rules generation rides the Fifth Edition lane the same way.
     if (caps.includes("dnd5e.resources.v1") && dnd5eRulesVersion() === "modern")
       caps.push(CAP_DND5E_RULES_MODERN);
@@ -554,6 +558,9 @@ export class Channel {
     // Only a verified backend envelope reaches here, so no other user can
     // turn the cross-table take-over on.
     setAgentTableGate(env.capabilities?.includes(CAP_TABLE_GATE) ?? false);
+    setAgentReadsWritten(
+      env.capabilities?.includes(CAP_COMBAT_STATE_WRITTEN) ?? false,
+    );
   }
 
   /** Subscribe to module-bound `event` envelopes (agent push notifications). */

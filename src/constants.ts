@@ -146,6 +146,18 @@ export const CAP_BINDING_TAKEOVER = "bindingTakeoverV1";
  * the backend, never advertised by this module. */
 export const CAP_TABLE_GATE = "tableGateV1";
 
+/** Capability token the BACKEND advertises on its own hello / hello.ack when it
+ * reads `written` in `combat.state.v1`: an older one refuses a snapshot with a
+ * key it does not know. Read from the backend, never advertised by this
+ * module. */
+export const CAP_COMBAT_STATE_WRITTEN = "combatStateWrittenV1";
+
+/** Capability token advertised with `combat.sync.v1`: this build accepts the
+ * optional `base`, the combat as the app last read it in Foundry, and keeps
+ * what changed there since. An older build refuses the key. NOT a procedure
+ * name — it has no handler. */
+export const CAP_COMBAT_SYNC_BASE = "combatSyncBaseV1";
+
 /** Capability token advertised with `CAP_BINDING_TAKEOVER`: a `reclaim` on
  * `actor.resources.v1` takes the binding back and writes no value — the
  * reclaiming table then reads Foundry's current values. This build accepts a

@@ -1,11 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  appInitiative,
   combatSyncV1,
   validateCombatSyncV1,
   type CombatSyncResultV1,
   type CombatSyncV1,
 } from "../src/procedures/combatSync.js";
-import { combatStateV1Snapshot } from "../src/procedures/combatSyncState.js";
+import {
+  combatStateV1Snapshot,
+  setAgentReadsWritten,
+} from "../src/procedures/combatSyncState.js";
 import { MODULE_ID } from "../src/constants.js";
 import { setAgentTableGate } from "../src/procedures/upsertShared.js";
 import { RpcError } from "../src/rpc/errors.js";
@@ -217,13 +221,15 @@ describe("validateCombatSyncV1", () => {
     });
   });
 
-  const entry = {
-    key: "a",
-    actorId: null,
-    name: "A",
-    initiative: null,
-    hidden: false,
-  };
+  const value = { key: "a", name: "A", initiative: null, hidden: false };
+  const entry = { ...value, actorId: null };
+  const base = { round: 1, activeKey: null, combatants: [value] };
+
+  it("accepts a base, and leaves a request without one as it was", () => {
+    expect(validateCombatSyncV1({ ...request(), base }).base).toEqual(base);
+    expect("base" in validateCombatSyncV1(request())).toBe(false);
+  });
+
   it.each([
     ["unknown top-level key", { scene: "x" }],
     ["unknown combatant key", { combatants: [{ ...entry, tokenId: "x" }] }],
@@ -251,6 +257,16 @@ describe("validateCombatSyncV1", () => {
     ["string initiative", { combatants: [{ ...entry, initiative: "12" }] }],
     ["huge initiative", { combatants: [{ ...entry, initiative: 1e9 }] }],
     ["missing hidden", { combatants: [{ ...entry, hidden: undefined }] }],
+    ["base not an object", { base: [] }],
+    ["unknown base key", { base: { ...base, sequence: 1 } }],
+    ["bad base round", { base: { ...base, round: -1 } }],
+    ["base without combatants", { base: { round: 1, activeKey: null } }],
+    ["actor in base", { base: { ...base, combatants: [entry] } }],
+    [
+      "fractional base initiative",
+      { base: { ...base, combatants: [{ ...value, initiative: 1.5 }] } },
+    ],
+    ["duplicate base key", { base: { ...base, combatants: [value, value] } }],
   ])("refuses %s", (_name, overrides) => {
     expect(() => validateCombatSyncV1({ ...request(), ...overrides })).toThrow(
       RpcError,
@@ -1073,6 +1089,168 @@ describe("combat.sync.v1 repeating what Foundry changed since", () => {
   });
 });
 
+/** Foundry's combat now, as an app that read it sends it back in `base`; the
+ * ids of combatants without a key stand for the keys the app gave them. */
+function baseNow(): NonNullable<CombatSyncV1["base"]> {
+  const [state] = combatStateV1Snapshot().combats;
+  const keys = new Map(state.combatants.map((c) => [c.id, c.appKey ?? c.id]));
+  return {
+    round: state.round,
+    activeKey: keys.get(state.activeCombatantId ?? "") ?? null,
+    combatants: state.combatants.map((c) => ({
+      key: keys.get(c.id)!,
+      name: c.name,
+      initiative: c.initiative === null ? null : appInitiative(c.initiative),
+      hidden: c.hidden,
+    })),
+  };
+}
+
+describe("combat.sync.v1 with the combat the app last read (`base`)", () => {
+  it("writes two quick turns sent with the same base", async () => {
+    const combat = await heroTurn();
+    const base = baseNow();
+    await apply(request({ sequence: 2, activeKey: "dragon", base }));
+    await apply(request({ sequence: 3, activeKey: "goblin", base }));
+    expect(turnOf(combat)).toEqual([1, "Goblin"]);
+  });
+
+  it("keeps the turn Foundry moved to between two quick turns", async () => {
+    const combat = await heroTurn();
+    const base = baseNow();
+    await apply(request({ sequence: 2, activeKey: "dragon", base }));
+    await combat.update({ round: 2, turn: 0 }); // the GM plays on: Hero
+    const result = await apply(
+      request({ sequence: 3, activeKey: "goblin", base }),
+    );
+    expect(turnOf(combat)).toEqual([2, "Hero"]);
+    expect(result).toMatchObject({ outcome: "updated", appliedRevision: 3 });
+    expect(syncFlag(combat)).toMatchObject({
+      appliedRevision: 3,
+      written: { round: 1, activeKey: "goblin" },
+    });
+  });
+
+  it("keeps what changed in Foundry since the base, even against a new value", async () => {
+    const combat = await heroTurn();
+    const base = baseNow();
+    byKey(combat, "hero").initiative = 21;
+    byKey(combat, "dragon").hidden = false;
+    const [goblin, hero, dragon] = request().combatants;
+    await apply(
+      request({
+        sequence: 2,
+        activeKey: "hero",
+        combatants: [
+          { ...goblin, name: "Boss", initiative: 4 },
+          { ...hero, initiative: 12 },
+          dragon,
+        ],
+        base,
+      }),
+    );
+    expect(byKey(combat, "hero").initiative).toBe(21);
+    expect(byKey(combat, "dragon").hidden).toBe(false);
+    expect(byKey(combat, "goblin")).toMatchObject({
+      name: "Boss",
+      initiative: 4,
+    });
+  });
+
+  it("writes back a value the app read and changed, though it asked for it before", async () => {
+    const combat = await heroTurn();
+    await combat.update({ round: 2, turn: 1 });
+    byKey(combat, "goblin").name = "Boss";
+    // The app shows Foundry's turn and name, then its user undoes both.
+    await apply(request({ sequence: 2, activeKey: "hero", base: baseNow() }));
+    expect(turnOf(combat)).toEqual([1, "Hero"]);
+    expect(byKey(combat, "goblin").name).toBe("Goblin");
+  });
+
+  it("does not bring back a combatant of the base Foundry deleted, but adds one the base has not", async () => {
+    const combat = await heroTurn();
+    const stale = baseNow();
+    await combat.deleteEmbeddedDocuments("Combatant", [
+      byKey(combat, "goblin").id,
+    ]);
+    await apply(request({ sequence: 2, activeKey: "hero", base: stale }));
+    expect(combat.list.map(keyOf)).toEqual(["hero", "dragon"]);
+    // The app read that it is gone, then its user put it back.
+    await apply(request({ sequence: 3, activeKey: "hero", base: baseNow() }));
+    expect(combat.list.map(keyOf)).toEqual(["hero", "dragon", "goblin"]);
+  });
+
+  it("moves the turn off a combatant the app removes", async () => {
+    const combat = await heroTurn();
+    await combat.update({ round: 3, turn: 1 }); // Dragon
+    const [goblin, hero] = request().combatants;
+    await apply(
+      request({
+        sequence: 2,
+        round: 4,
+        activeKey: "hero",
+        combatants: [goblin, hero],
+        base: baseNow(),
+      }),
+    );
+    expect(turnOf(combat)).toEqual([4, "Hero"]);
+  });
+
+  it("knows the turn of an adopted combatant that carries no key yet", async () => {
+    stub();
+    const combat = new FakeCombat({}, SCENE);
+    for (const [name, initiative] of [
+      ["Orc", 12],
+      ["Wolf", 5],
+    ] as const)
+      combat.list.push({
+        id: newId("cbt"),
+        name,
+        initiative,
+        hidden: false,
+        actorId: null,
+        tokenId: null,
+        flags: {},
+      });
+    combat.setupTurns();
+    combat.round = 2;
+    combat.turn = 0;
+    combats.push(combat);
+    const [orc, wolf] = combat.list.map((c) => c.id);
+    const base = baseNow();
+    const combatants = base.combatants.map((c) => ({
+      ...c,
+      actorId: null,
+      foundryCombatantId: c.key,
+    }));
+    const adopt = { foundryCombatId: combat.id, round: 2, combatants, base };
+    // Foundry still shows the orc's turn: the app's next turn is written.
+    await apply(request({ ...adopt, activeKey: wolf }));
+    expect(turnOf(combat)).toEqual([2, "Wolf"]);
+    expect(combat.list.map(keyOf)).toEqual([orc, wolf]);
+  });
+
+  it("refuses a Combat Foundry deleted, and never creates it again", async () => {
+    const combat = await heroTurn();
+    const base = baseNow();
+    await combat.delete();
+    const req = request({ sequence: 2, activeKey: "dragon", base });
+    expect(await rpcCode(apply(req))).toBe("not_found");
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it("replays the same sequence without writing", async () => {
+    const combat = await heroTurn();
+    const req = request({ sequence: 2, activeKey: "dragon", base: baseNow() });
+    const first = await apply(req);
+    const writes = [combat.updates.length, combat.embeddedWrites];
+    await combat.update({ round: 5, turn: 0 });
+    await expect(apply(req)).resolves.toEqual(first);
+    expect([combat.updates.length - 1, combat.embeddedWrites]).toEqual(writes);
+    expect(turnOf(combat)).toEqual([5, "Hero"]);
+  });
+});
+
 describe("combat.state.v1 after the mirror wrote (echo)", () => {
   it("names the app combat, the applied sequence and the entry keys of its own Combat", async () => {
     stub();
@@ -1095,6 +1273,24 @@ describe("combat.state.v1 after the mirror wrote (echo)", () => {
     expect(state.activeCombatantId).toBe(
       combat.list.find((c) => keyOf(c) === "hero")!.id,
     );
+  });
+
+  it("carries what the app last asked for, to a backend that reads it only", async () => {
+    const combat = await heroTurn();
+    expect(combatStateV1Snapshot().combats[0]).not.toHaveProperty("written");
+    setAgentReadsWritten(true);
+    try {
+      expect(combatStateV1Snapshot().combats[0].written).toEqual(
+        syncFlag(combat).written,
+      );
+      // Malformed or not stored yet: absent, as the backend refuses the rest.
+      syncFlag(combat).written = { round: 1 };
+      expect(combatStateV1Snapshot().combats[0]).not.toHaveProperty("written");
+      delete syncFlag(combat).written;
+      expect(combatStateV1Snapshot().combats[0]).not.toHaveProperty("written");
+    } finally {
+      setAgentReadsWritten(false);
+    }
   });
 
   it("names the app combat from the create itself, before any combatant", async () => {

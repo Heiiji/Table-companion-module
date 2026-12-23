@@ -6,6 +6,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Added
+
+- When the Gamemaster plays a combat in Foundry and in the companion app at the same time, both sides' changes are now merged. The app can say which state of the combat it last read in Foundry, and whatever changed in Foundry since then stays, even when the app sends another value for it. A combat deleted in Foundry is never created again by such a change. The `combatSyncBaseV1` capability tells the apps this build accepts it, and the combat read also returns what the app last asked for to a backend that announces `combatStateWrittenV1`.
+
 ### Fixed
 
 - A combat played in Foundry is no longer rewound by the companion app. When the app sends its combat again without having seen what changed in Foundry, for example after it was closed or the phone was locked, the round and turn, the initiatives, the names and the hidden or revealed combatants changed in Foundry now stay. What the app itself changed is still written.

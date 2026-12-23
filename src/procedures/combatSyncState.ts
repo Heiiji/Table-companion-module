@@ -8,7 +8,12 @@ import {
 } from "../foundry/runtime.js";
 import { isResponder } from "../setup/election.js";
 import { pairedAgentUserId } from "../setup/identity.js";
-import { appName, supportsCombatSyncV1Runtime } from "./combatSync.js";
+import {
+  appName,
+  supportsCombatSyncV1Runtime,
+  writtenValues,
+  type CombatValuesV1,
+} from "./combatSync.js";
 import {
   FLAG_KEYS,
   bindingId,
@@ -56,12 +61,28 @@ interface CombatStateEntryV1 {
   appCombatId: string | null;
   appliedSequence: number | null;
   combatants: CombatantStateV1[];
+  /** What the app last asked this Combat to show, stored with
+   * `appliedSequence`; only for a backend that reads it. */
+  written?: CombatValuesV1;
 }
 
 export interface CombatStateV1 {
   schemaVersion: 1;
   truncated: boolean;
   combats: CombatStateEntryV1[];
+}
+
+/** Whether the paired backend said, on its last verified hello / hello.ack,
+ * that it reads `written` (`CAP_COMBAT_STATE_WRITTEN`). */
+let readsWritten = false;
+
+/** Recorded by the channel from each verified backend hello / hello.ack. */
+export function setAgentReadsWritten(on: boolean): void {
+  readsWritten = on;
+}
+
+export function agentReadsWritten(): boolean {
+  return readsWritten;
 }
 
 const idOrNull = (value: unknown, pattern: RegExp): string | null =>
@@ -111,6 +132,7 @@ function combatState(
     combat.combatant ??
     (combat.turn != null ? combat.turns?.[combat.turn] : undefined);
   const sequence = sync.appliedRevision;
+  const written = readsWritten ? writtenValues(combat) : null;
   return {
     id,
     active: combat.active === true,
@@ -123,6 +145,7 @@ function combatState(
         ? (sequence as number)
         : null,
     combatants,
+    ...(written && { written }),
   };
 }
 

@@ -70,7 +70,7 @@ a new code is an additive change.
 | `invalid_args` | The payload failed the procedure's validation. |
 | `permission_denied` | The responder is not a Gamemaster, or the paired user lacks the ownership the read needs. |
 | `unsupported_runtime` | This Foundry or game-system version, or a system API the procedure needs, is not available. |
-| `not_found` | The compendium entry does not exist or is not visible to the paired user (deliberately indistinguishable). |
+| `not_found` | The compendium entry does not exist or is not visible to the paired user (deliberately indistinguishable), or the Foundry Combat the app read or adopted was deleted. |
 | `actor_not_found` | The Actor the request assigns does not exist. |
 | `binding_collision` | More than one Actor carries the same Table Companion binding. |
 | `binding_conflict` | The binding or the expected Actor points at a different Actor than the request. |

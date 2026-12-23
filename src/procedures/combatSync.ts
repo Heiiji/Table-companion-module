@@ -37,11 +37,12 @@ import {
 
 /**
  * Mirror of the app's combat into a Foundry Combat (`combat.sync.v1`). Both
- * sides play the same combat, so a request is merged, never refused: what the
- * app changed is written, and what changed in Foundry since the app last wrote
- * stays when the request only repeats the old value (`foundryKeeps`). The way
- * back (Foundry → app) is the `combat.state.v1` snapshot
- * (combatSyncState.ts), and a combat the app adopted from Foundry comes back
+ * sides play the same combat, so a difference is merged, never refused: what
+ * the app changed is written, and what changed in Foundry stays — since `base`,
+ * the combat the app last read, or, without one, when the request only repeats
+ * the values the app last wrote (`foundryKeeps`). The way back (Foundry → app)
+ * is the `combat.state.v1` snapshot (combatSyncState.ts), which also tells the
+ * app what stayed. A combat the app adopted from Foundry comes back
  * here with `foundryCombatId` / `foundryCombatantId` so that the existing
  * Combat and its combatants are taken over instead of created twice.
  * Combat and Combatant are core Foundry documents, so this runs on every game
@@ -82,12 +83,15 @@ export interface CombatSyncV1 {
   combatants: CombatantSyncV1[];
   /** Adopt this existing Foundry Combat instead of creating one. */
   foundryCombatId?: string;
+  /** Foundry's combat as the app last read it. */
+  base?: CombatValuesV1;
 }
 
-/** A combat's shared values: what a request asks Foundry to show, stored on the
- * Combat's flag as `written`. An array and not a map by key: Foundry merges the
- * objects of an update, which would keep the entries that left. */
-interface CombatValuesV1 {
+/** A combat's shared values: `base`, and what a request asks Foundry to show,
+ * stored on the Combat's flag as `written`. An array and not a map by key:
+ * Foundry merges the objects of an update, which would keep the entries that
+ * left. */
+export interface CombatValuesV1 {
   round: number;
   activeKey: string | null;
   combatants: CombatantValuesV1[];
@@ -176,8 +180,8 @@ function combatant(value: unknown, index: number): CombatantSyncV1 {
   return entry;
 }
 
-/** The round, the active key and the combatants of a request or of a stored
- * `written`, each combatant read by `parse`. */
+/** The round, the active key and the combatants of a request or of its shared
+ * values, each combatant read by `parse`. */
 function combatFields<T extends CombatantValuesV1>(
   p: Dict,
   parse: (value: unknown, index: number) => T,
@@ -213,7 +217,7 @@ function combatValues(value: unknown, path: string): CombatValuesV1 {
 
 /** What the app last asked `combat` to show (the flag's `written`), or null:
  * none stored yet, or malformed. */
-function writtenValues(combat: CombatLike): CombatValuesV1 | null {
+export function writtenValues(combat: CombatLike): CombatValuesV1 | null {
   const flag = flagValue(combat, FLAG_KEYS.combatSync) as Dict | undefined;
   try {
     return combatValues(flag?.written, "written");
@@ -236,10 +240,21 @@ function askedValues(req: CombatSyncV1): CombatValuesV1 {
   };
 }
 
-/** True when Foundry keeps its own value (`now`): it changed since the app last
- * asked for one (`written`), and the request only repeats that old value. */
-function foundryKeeps<T>(now: T, asked: T, written: T | undefined): boolean {
-  return written !== undefined && now !== written && asked === written;
+/** True when Foundry keeps its own value (`now`) over the one `asked`. The value
+ * the app last asked for (`written`) is the app's own, even when `base` was read
+ * before it landed (two quick turns). Any other value came from Foundry: it
+ * stays if the app had not read it (`base`) or, without a base, if the request
+ * only repeats `written`.
+ * ponytail: a Foundry edit back to exactly `written`, not read yet by the app,
+ * passes for the app's own write; a base naming its sequence would tell. */
+function foundryKeeps<T>(
+  now: T,
+  asked: T,
+  written: T | undefined,
+  base: T | undefined,
+): boolean {
+  if (now === written) return false;
+  return base === undefined ? asked === written : now !== base;
 }
 
 /** The round and the active key are one value: a turn. */
@@ -258,6 +273,7 @@ export function validateCombatSyncV1(payload: unknown): CombatSyncV1 {
     "activeKey",
     "combatants",
     "foundryCombatId",
+    "base",
   ]);
   if (p.schemaVersion !== SCHEMA_VERSION) invalid("schemaVersion must be 1");
   if (p.state !== "active" && p.state !== "ended")
@@ -277,6 +293,7 @@ export function validateCombatSyncV1(payload: unknown): CombatSyncV1 {
       "foundryCombatId",
       documentId,
     );
+  if (p.base !== undefined) req.base = combatValues(p.base, "base");
   return req;
 }
 
@@ -425,10 +442,11 @@ export function appName(value: unknown): string {
  * Actor (a plain app entry of a Foundry NPC) keeps the combatant's Actor and
  * token, the same Actor keeps its token link, an initiative the app has not
  * set or only rounded keeps Foundry's (a roll, its decimals). So is what
- * changed in Foundry since `written`, the values the app last asked for. */
+ * changed in Foundry since the app last read or wrote it (`foundryKeeps`). */
 function existingCombatantData(
   entry: CombatantSyncV1,
   written: CombatantValuesV1 | undefined,
+  base: CombatantValuesV1 | undefined,
   current: CombatantLike,
   scene: SceneLike | null,
   usedTokens: Set<string>,
@@ -440,16 +458,21 @@ function existingCombatantData(
   const data: Dict = keepsLink
     ? { name: entry.name, hidden: entry.hidden }
     : combatantData(entry, scene, usedTokens, warnings);
-  if (foundryKeeps(appName(current.name), entry.name, written?.name))
+  const name = appName(current.name);
+  if (foundryKeeps(name, entry.name, written?.name, base?.name))
     delete data.name;
-  if (foundryKeeps(current.hidden === true, entry.hidden, written?.hidden))
+  const hidden = current.hidden === true;
+  if (foundryKeeps(hidden, entry.hidden, written?.hidden, base?.hidden))
     delete data.hidden;
   delete data.initiative;
   if (entry.initiative !== null) {
     const held = current.initiative;
     const now = typeof held === "number" ? appInitiative(held) : null;
     const asked = appInitiative(entry.initiative);
-    if (now !== asked && !foundryKeeps(now, asked, written?.initiative))
+    if (
+      now !== asked &&
+      !foundryKeeps(now, asked, written?.initiative, base?.initiative)
+    )
       data.initiative = entry.initiative;
   }
   return data;
@@ -493,15 +516,13 @@ export const combatSyncV1: Procedure = async (payload) => {
     const previous = storedResult(combat);
     if (alreadyApplied(previous, req.sequence, digest, "sequence"))
       return previous;
-  } else if (req.foundryCombatId) {
-    // An adopted Combat is never re-created: if Foundry deleted it first, the
-    // app learns it from the next snapshot and ends its combat.
+  } else if (req.foundryCombatId || req.base) {
+    // A Combat adopted or read in Foundry is never re-created: if Foundry
+    // deleted it first, the app learns it from the next snapshot and ends its
+    // combat.
     combat = adoptedCombat(req);
     if (!combat)
-      throw new RpcError(
-        "not_found",
-        "the Foundry Combat to adopt no longer exists",
-      );
+      throw new RpcError("not_found", "the Foundry Combat no longer exists");
     const owner = flaggedCombatId(combat);
     reflagged = owner !== undefined && owner !== req.combatId;
   } else {
@@ -514,6 +535,7 @@ export const combatSyncV1: Procedure = async (payload) => {
   const asked = askedValues(req);
   const written = reflagged ? null : writtenValues(combat);
   const writtenByKey = new Map(written?.combatants.map((c) => [c.key, c]));
+  const baseByKey = new Map(req.base?.combatants.map((c) => [c.key, c]));
   // Foundry's turn, read before anything is written: its current combatant,
   // then the ones after it in Foundry's order.
   const round = combat.round ?? 0;
@@ -555,6 +577,7 @@ export const combatSyncV1: Procedure = async (payload) => {
       const data = existingCombatantData(
         entry,
         writtenByKey.get(entry.key),
+        baseByKey.get(entry.key),
         current,
         scene,
         usedTokens,
@@ -566,7 +589,7 @@ export const combatSyncV1: Procedure = async (payload) => {
         data.flags = { [MODULE_ID]: { [FLAG_KEYS.combatantKey]: entry.key } };
       }
       updates.push({ _id: docId(current), ...data });
-    } else if (writtenByKey.has(entry.key)) {
+    } else if ((req.base ? baseByKey : writtenByKey).has(entry.key)) {
       // Foundry had it and has it no more: the Gamemaster deleted it there.
       activeDeleted ||= entry.key === req.activeKey;
     } else {
@@ -603,6 +626,7 @@ export const combatSyncV1: Procedure = async (payload) => {
         turnValue({ round, activeKey }),
         turnValue(asked),
         written ? turnValue(written) : undefined,
+        req.base && turnValue(req.base),
       ));
   if (keepsTurn) {
     // The same combatant, whatever its index is now, else the one after it.

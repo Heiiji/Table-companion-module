@@ -6,6 +6,10 @@ import { ProcedureRegistry } from "../src/rpc/registry.js";
 import { registerBuiltinProcedures } from "../src/procedures/index.js";
 import { RpcError } from "../src/rpc/errors.js";
 import {
+  agentReadsWritten,
+  setAgentReadsWritten,
+} from "../src/procedures/combatSyncState.js";
+import {
   agentGatesByTable,
   setAgentTableGate,
 } from "../src/procedures/upsertShared.js";
@@ -1239,6 +1243,7 @@ describe("Channel response signing", () => {
     expect(unsigned).not.toContain("combat.sync.v1");
     // The combat snapshot steers the GM's table: signed or not offered.
     expect(unsigned).not.toContain("combat.state.v1");
+    expect(unsigned).not.toContain("combatSyncBaseV1");
 
     const { signer } = await ModuleResponseSigner.generate();
     emitSpy.mockClear();
@@ -1253,6 +1258,7 @@ describe("Channel response signing", () => {
     expect(capabilities).toContain(CAP_WRITE_BASE);
     expect(capabilities).toContain("combat.sync.v1");
     expect(capabilities).toContain("combat.state.v1");
+    expect(capabilities).toContain("combatSyncBaseV1");
     expect(capabilities).toContain(CAP_RESPONSE_SIG);
     expect(capabilities).toEqual([...capabilities].sort());
   });
@@ -1690,24 +1696,23 @@ describe("Channel reply-key enrollment", () => {
     expect(channel.replyKeyEnrolled()).toBeNull();
   });
 
-  it("follows the backend's table gate from its verified hello only", async () => {
+  it("follows what the backend can do from its verified hello only", async () => {
     await withKey(false);
+    const capabilities = ["tableGateV1", "combatStateWrittenV1"];
+    const seen = () => [agentGatesByTable(), agentReadsWritten()];
     try {
-      // Unsigned: dropped, the gate stays off.
+      // Unsigned: dropped, both stay off.
+      await deliver(agentEnv("hello", { id: "g0", capabilities }));
+      expect(seen()).toEqual([false, false]);
       await deliver(
-        agentEnv("hello", { id: "g0", capabilities: ["tableGateV1"] }),
+        await sign(agentEnv("hello.ack", { id: "g1", capabilities })),
       );
-      expect(agentGatesByTable()).toBe(false);
-      await deliver(
-        await sign(
-          agentEnv("hello", { id: "g1", capabilities: ["tableGateV1"] }),
-        ),
-      );
-      expect(agentGatesByTable()).toBe(true);
+      expect(seen()).toEqual([true, true]);
       await deliver(await sign(agentEnv("hello", { id: "g2" })));
-      expect(agentGatesByTable()).toBe(false);
+      expect(seen()).toEqual([false, false]);
     } finally {
       setAgentTableGate(false);
+      setAgentReadsWritten(false);
     }
   });
 });
