@@ -169,6 +169,18 @@ async function rejects(pending: unknown, code: string) {
 const held = (actor: FakeCharacter) =>
   actor.effects.contents.map((e) => e.system.type).sort();
 
+const FLAG = `flags.${MODULE_ID}.dnd5eResourcesV1`;
+
+/** An update without the result flag it carries: the counters it writes. */
+const counters = (update: Record<string, unknown> | undefined) =>
+  Object.fromEntries(
+    Object.entries(update ?? {}).filter(([key]) => key !== FLAG),
+  );
+
+const flagOf = (actor: FakeCharacter) =>
+  (actor.flags[MODULE_ID] as Record<string, Record<string, unknown>>)
+    .dnd5eResourcesV1;
+
 afterEach(() => vi.unstubAllGlobals());
 
 describe("dnd5e.resources.v1 validation", () => {
@@ -353,8 +365,9 @@ describe("dnd5e.resources.v1 counters", () => {
   it("clamps hit points to the prepared effective maximum", async () => {
     const actor = fakeCharacter();
     const result = await run(actor, request({ hp: 99 }));
-    expect(actor.updates).toHaveLength(2);
+    expect(actor.updates).toHaveLength(1);
     expect(actor.updates[0]["system.attributes.hp.value"]).toBe(20);
+    expect(flagOf(actor).written).toEqual({ hp: 20 });
     expect(result).toMatchObject({
       outcome: "updated",
       appliedRevision: 3,
@@ -376,7 +389,7 @@ describe("dnd5e.resources.v1 counters", () => {
     const hp = (actor.system.attributes as { hp: Record<string, unknown> }).hp;
     Object.assign(hp, { value: 25, tempmax: 5, effectiveMax: 25 });
     const result = await run(actor, request({ hp: 25, hpTempMax: 0 }));
-    expect(actor.updates[0]).toEqual({
+    expect(counters(actor.updates[0])).toEqual({
       "system.attributes.hp.tempmax": 0,
       "system.attributes.hp.value": 20,
     });
@@ -388,13 +401,13 @@ describe("dnd5e.resources.v1 counters", () => {
   it("raises the ceiling with a positive temporary maximum, and accepts a negative one", async () => {
     const raised = fakeCharacter();
     await run(raised, request({ hp: 24, hpTempMax: 4 }));
-    expect(raised.updates[0]).toEqual({
+    expect(counters(raised.updates[0])).toEqual({
       "system.attributes.hp.tempmax": 4,
       "system.attributes.hp.value": 24,
     });
     const lowered = fakeCharacter();
     await run(lowered, request({ hp: 12, hpTempMax: -10 }));
-    expect(lowered.updates[0]).toEqual({
+    expect(counters(lowered.updates[0])).toEqual({
       "system.attributes.hp.tempmax": -10,
       "system.attributes.hp.value": 10,
     });
@@ -417,13 +430,8 @@ describe("dnd5e.resources.v1 counters", () => {
   it("writes only the values that differ, in one update", async () => {
     const actor = fakeCharacter();
     await run(actor, request({ hp: 12, hpTemp: 2, exhaustion: 0 }));
-    // The counters, then the result flag.
-    expect(actor.update).toHaveBeenCalledTimes(2);
-    expect(Object.keys(actor.updates[0])).toEqual([
-      "system.attributes.hp.temp",
-    ]);
-    expect(Object.keys(actor.updates[1])).toEqual([
-      `flags.${MODULE_ID}.dnd5eResourcesV1`,
+    expect(actor.updates.map((update) => Object.keys(update))).toEqual([
+      ["system.attributes.hp.temp", FLAG],
     ]);
   });
 
@@ -471,7 +479,9 @@ describe("dnd5e.resources.v1 rules version", () => {
     const result = await run(actor, request({ exhaustion: 3, hpTemp: 4 }), {
       rulesVersion: "legacy",
     });
-    expect(actor.updates[0]).toEqual({ "system.attributes.hp.temp": 4 });
+    expect(counters(actor.updates[0])).toEqual({
+      "system.attributes.hp.temp": 4,
+    });
     expect(
       (actor.system.attributes as Record<string, unknown>).exhaustion,
     ).toBe(0);
@@ -485,7 +495,9 @@ describe("dnd5e.resources.v1 rules version", () => {
     const result = await run(actor, request({ exhaustion: 3 }), {
       rulesVersion: "modern",
     });
-    expect(actor.updates[0]).toEqual({ "system.attributes.exhaustion": 3 });
+    expect(counters(actor.updates[0])).toEqual({
+      "system.attributes.exhaustion": 3,
+    });
     expect((result as { warnings: string[] }).warnings).toEqual([]);
   });
 
@@ -501,10 +513,8 @@ describe("dnd5e.resources.v1 rules version", () => {
         (actor.system.attributes as Record<string, unknown>).exhaustion = 0;
     });
     await run(actor, request({ sequence: 3, exhaustion: 3 }));
-    const flag = (
-      actor.flags[MODULE_ID] as Record<string, Record<string, unknown>>
-    ).dnd5eResourcesV1;
-    expect(flag.written).toEqual({ exhaustion: 3 });
+    expect(flagOf(actor).written).toEqual({ exhaustion: 3 });
+    expect(actor.updates).toHaveLength(1);
 
     // The effect lands; a later write on a base from before the first one is
     // not a conflict: Foundry holds what this lane wrote.
@@ -514,7 +524,9 @@ describe("dnd5e.resources.v1 rules version", () => {
       actor,
       request({ sequence: 4, exhaustion: 5, base: { exhaustion: 0 } }),
     );
-    expect(actor.updates.at(-2)).toEqual({ "system.attributes.exhaustion": 5 });
+    expect(counters(actor.updates.at(-1))).toEqual({
+      "system.attributes.exhaustion": 5,
+    });
   });
 });
 
@@ -540,8 +552,8 @@ describe("dnd5e.resources.v1 death saves and inspiration", () => {
         inspiration: true,
       }),
     );
-    expect(actor.update).toHaveBeenCalledTimes(2);
-    expect(actor.updates[0]).toEqual({
+    expect(actor.update).toHaveBeenCalledTimes(1);
+    expect(counters(actor.updates[0])).toEqual({
       "system.attributes.hp.value": 0,
       "system.attributes.death.success": 2,
       "system.attributes.death.failure": 1,
@@ -682,7 +694,7 @@ describe("dnd5e.resources.v1 convergence", () => {
     const first = await run(actor, req);
     const second = await run(actor, req);
     expect(second).toEqual(first);
-    expect(actor.update).toHaveBeenCalledTimes(2);
+    expect(actor.update).toHaveBeenCalledTimes(1);
     expect(actor.toggleStatusEffect).toHaveBeenCalledTimes(1);
   });
 
@@ -703,15 +715,11 @@ describe("dnd5e.resources.v1 convergence", () => {
     const actor = fakeCharacter();
     await run(actor, request({ sequence: 1, hp: 5 }));
     await run(actor, request({ sequence: 2, hp: 5 }));
-    expect(actor.update).toHaveBeenCalledTimes(2);
+    expect(actor.update).toHaveBeenCalledTimes(1);
   });
 });
 
 describe("dnd5e.resources.v1 hpEffectiveMax", () => {
-  const flagOf = (actor: FakeCharacter) =>
-    (actor.flags[MODULE_ID] as Record<string, Record<string, unknown>>)
-      .dnd5eResourcesV1;
-
   it("reads the prepared effective maximum after the update, into the result and the flag", async () => {
     const actor = fakeCharacter();
     const write = actor.update.getMockImplementation()!;
@@ -759,6 +767,164 @@ describe("dnd5e.resources.v1 hpEffectiveMax", () => {
     const result = await run(actor, request({ sequence: 2, hpTemp: 4 }));
     expect(result).not.toHaveProperty("hpEffectiveMax");
     expect(flagOf(actor)).not.toHaveProperty("hpEffectiveMax");
+  });
+});
+
+/** What dnd5e does around an update (source-derived, dnd5e 6.0.6,
+ * data/actor/templates/attributes.mjs): preUpdateHP zeroes the death saves of
+ * a character healed up from 0 hit points, and the effective maximum is
+ * prepared again as `max + tempmax`, the hit points capped by it. `bonus` is
+ * an Active Effect's on the maximum. */
+function likeDnd5e(actor: FakeCharacter, prepared: { bonus?: number } = {}) {
+  const attributes = actor.system.attributes as {
+    hp: Record<string, number>;
+    death: Record<string, number>;
+  };
+  const write = actor.update.getMockImplementation()!;
+  actor.update.mockImplementation(async (changes) => {
+    const healed =
+      attributes.hp.value <= 0 &&
+      Number(changes["system.attributes.hp.value"]) > 0;
+    await write(changes);
+    // Foundry expands the dotted keys of the object it is given, in place.
+    const sent = changes[FLAG] as { written: Record<string, unknown> };
+    const expanded = {};
+    applyUpdate(expanded, sent.written);
+    for (const key of Object.keys(sent.written)) delete sent.written[key];
+    Object.assign(sent.written, expanded);
+    if (healed) Object.assign(attributes.death, { success: 0, failure: 0 });
+    attributes.hp.effectiveMax = Math.max(
+      attributes.hp.max + attributes.hp.tempmax + (prepared.bonus ?? 0),
+      0,
+    );
+    attributes.hp.value = Math.min(
+      attributes.hp.value,
+      attributes.hp.effectiveMax,
+    );
+  });
+  return attributes;
+}
+
+describe("dnd5e.resources.v1 values and result flag together", () => {
+  it("shows a reader no value without the sequence that wrote it", async () => {
+    const actor = fakeCharacter();
+    const attributes = likeDnd5e(actor);
+    const write = actor.update.getMockImplementation()!;
+    const seen: unknown[] = [];
+    actor.update.mockImplementation(async (changes) => {
+      await write(changes);
+      seen.push([attributes.hp.value, flagOf(actor)?.appliedRevision]);
+    });
+    // Two quick hits, the second sent on a base from before the first.
+    await run(actor, request({ sequence: 1, hp: 10, base: { hp: 12 } }));
+    await run(actor, request({ sequence: 2, hp: 9, base: { hp: 12 } }));
+    expect(seen).toEqual([
+      [10, 1],
+      [9, 2],
+    ]);
+  });
+
+  it("predicts the effective maximum a new temporary maximum gives", async () => {
+    const actor = fakeCharacter();
+    likeDnd5e(actor);
+    const result = await run(actor, request({ hp: 24, hpTempMax: 4 }));
+    expect(result).toMatchObject({ hpEffectiveMax: 24 });
+    expect(flagOf(actor)).toMatchObject({
+      hpEffectiveMax: 24,
+      written: { hp: 24, hpTempMax: 4 },
+    });
+    expect(actor.updates).toHaveLength(1);
+  });
+
+  it("records the death saves dnd5e zeroes on a heal from 0, in the same update", async () => {
+    const actor = fakeCharacter();
+    const attributes = likeDnd5e(actor);
+    attributes.hp.value = 0;
+    attributes.death = { success: 1, failure: 2 };
+    await run(
+      actor,
+      request({ hp: 5, deathSaves: { success: 1, failure: 2 } }),
+    );
+    expect(attributes.death).toEqual({ success: 0, failure: 0 });
+    expect(flagOf(actor).written).toEqual({
+      hp: 5,
+      deathSaves: { success: 0, failure: 0 },
+    });
+    expect(actor.updates).toHaveLength(1);
+  });
+
+  it("corrects the flag alone when Foundry prepared something else", async () => {
+    const actor = fakeCharacter();
+    likeDnd5e(actor, { bonus: -2 });
+    const result = await run(actor, request({ hp: 24, hpTempMax: 4 }));
+    expect(result).toMatchObject({ hpEffectiveMax: 22 });
+    expect(result).not.toHaveProperty("written");
+    expect(flagOf(actor)).toMatchObject({
+      appliedRevision: 3,
+      hpEffectiveMax: 22,
+      written: { hp: 22, hpTempMax: 4 },
+    });
+    expect(actor.updates).toHaveLength(2);
+    expect(Object.keys(actor.updates[1])).toEqual([FLAG]);
+  });
+
+  it("deletes a predicted maximum Foundry no longer prepares", async () => {
+    const actor = fakeCharacter();
+    const { hp } = actor.system.attributes as { hp: Record<string, unknown> };
+    const write = actor.update.getMockImplementation()!;
+    actor.update.mockImplementation(async (changes) => {
+      await write(changes);
+      hp.effectiveMax = undefined;
+    });
+    const result = await run(actor, request({ hp: 5 }));
+    expect(result).not.toHaveProperty("hpEffectiveMax");
+    expect(flagOf(actor)).not.toHaveProperty("hpEffectiveMax");
+    expect(actor.updates).toHaveLength(2);
+  });
+
+  it("after a stop before the correction, replays the prediction, and the next write repairs it", async () => {
+    const actor = fakeCharacter();
+    const attributes = likeDnd5e(actor, { bonus: -2 });
+    const write = actor.update.getMockImplementation()!;
+    actor.update.mockImplementationOnce(write);
+    actor.update.mockImplementationOnce(async () => {
+      throw new Error("socket lost");
+    });
+    const req = request({ sequence: 1, hp: 24, hpTempMax: 4 });
+    await expect(run(actor, req)).rejects.toThrow("socket lost");
+    expect(attributes.hp.value).toBe(22);
+
+    // Stale until the next write: the maximum and the written hit points.
+    expect(await run(actor, req)).toMatchObject({
+      appliedRevision: 1,
+      hpEffectiveMax: 24,
+    });
+    expect(actor.update).toHaveBeenCalledTimes(2);
+
+    // Foundry's 22 is not what the flag recorded: a base from before the
+    // first write is refused, one that saw it goes through.
+    const next = { sequence: 2, hp: 20, hpTempMax: 4 };
+    await rejects(
+      run(actor, request({ ...next, base: { hp: 12 } })),
+      "base_conflict",
+    );
+    expect(
+      await run(actor, request({ ...next, base: { hp: 22 } })),
+    ).toMatchObject({ hpEffectiveMax: 22 });
+    expect(flagOf(actor)).toMatchObject({
+      appliedRevision: 2,
+      hpEffectiveMax: 22,
+      written: { hp: 20, hpTempMax: 4 },
+    });
+  });
+
+  it("reports an update Foundry dropped, and records nothing", async () => {
+    const actor = fakeCharacter();
+    actor.update.mockImplementationOnce(async () => {});
+    await rejects(run(actor, request({ hp: 5 })), "procedure_failed");
+    expect(flagOf(actor)).toBeUndefined();
+    await run(actor, request({ hp: 5 }));
+    expect(flagOf(actor)).toMatchObject({ appliedRevision: 3 });
   });
 });
 
@@ -872,7 +1038,7 @@ describe("dnd5e.resources.v1 base (compare-and-set)", () => {
     const actor = fakeCharacter();
     await run(actor, request({ sequence: 3, hp: 10, base: { hp: 12 } }));
     await run(actor, request({ sequence: 4, hp: 8, base: { hp: 12 } }));
-    expect(actor.updates.at(-2)).toMatchObject({
+    expect(actor.updates.at(-1)).toMatchObject({
       "system.attributes.hp.value": 8,
     });
     (actor.system.attributes as { hp: { value: number } }).hp.value = 15;

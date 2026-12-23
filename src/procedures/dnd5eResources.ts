@@ -2,6 +2,7 @@ import { MODULE_ID } from "../constants.js";
 import { deletionEntry, dnd5eRulesVersion } from "../foundry/runtime.js";
 import { RpcError } from "../rpc/errors.js";
 import type { Procedure } from "../rpc/registry.js";
+import { canonicalize } from "../util/canonicalJson.js";
 import {
   DND5E_RESOURCES_REQUIREMENT,
   FLAG_KEYS,
@@ -271,24 +272,37 @@ const COUNTER_PATHS: Record<string, string> = {
   inspiration: "attributes.inspiration",
 };
 
+/** Where a request field lives in `actor.system`; undefined for the conditions. */
+function counterPath(field: string): string | undefined {
+  return field.startsWith("slots.")
+    ? `spells.${field.slice("slots.".length)}.value`
+    : COUNTER_PATHS[field];
+}
+
 /** Foundry's current value of a `base` field, in the request's terms. */
 function currentCounter(actor: ActorLike, field: string): unknown {
   if (field === "conditions") return [...currentConditions(actor)].sort();
   // The legacy rules keep their own exhaustion: never written, never compared.
   if (field === "exhaustion" && dnd5eRulesVersion() === "legacy")
     return undefined;
-  const path = field.startsWith("slots.")
-    ? `spells.${field.slice("slots.".length)}.value`
-    : COUNTER_PATHS[field];
+  const path = counterPath(field);
   return path === undefined ? undefined : valueAt(actor.system, path);
 }
 
 /** source-derived (dnd5e 6.0.6, data/actor/templates/attributes.mjs L471):
  * the PREPARED `attributes.hp.effectiveMax` (`max + tempmax`, floored at 0) —
- * the stored `hp.max` is only an override, null unless the GM typed one. */
-function effectiveMaxOf(actor: ActorLike): { hpEffectiveMax?: number } {
-  const max = finiteAt(actor.system, "attributes.hp.effectiveMax");
-  return max === undefined
+ * the stored `hp.max` is only an override, null unless the GM typed one.
+ * With `patch`, the one the Actor has once that update lands. */
+function effectiveMaxOf(
+  actor: ActorLike,
+  patch: Dict = {},
+): { hpEffectiveMax?: number } {
+  const tempMax = patch["system.attributes.hp.tempmax"];
+  const max =
+    tempMax === undefined
+      ? (finiteAt(actor.system, "attributes.hp.effectiveMax") ?? NaN)
+      : (finiteAt(actor.system, "attributes.hp.max") ?? NaN) + Number(tempMax);
+  return Number.isNaN(max)
     ? {}
     : { hpEffectiveMax: Math.max(0, Math.floor(max)) };
 }
@@ -312,19 +326,11 @@ function counterPatch(
     if (valueAt(actor.system, path) !== value) patch[`system.${path}`] = value;
   };
   // source-derived (dnd5e 6.0.6): `attributes.hp.tempmax`, written in the same
-  // update; the hit point ceiling below is the effective maximum after it
-  // (`max + tempmax`, floored at 0, templates/attributes.mjs L471), computed
-  // from the prepared `hp.max` rather than read back.
-  let effectiveMax = finiteAt(actor.system, "attributes.hp.effectiveMax");
+  // update; the hit point ceiling below is the effective maximum after it.
   if (req.hpTempMax !== undefined) {
-    if (!hasPath(actor.system, "attributes.hp")) {
+    if (!hasPath(actor.system, "attributes.hp"))
       warnings.push("resource_unavailable:hpTempMax");
-    } else {
-      set("attributes.hp.tempmax", req.hpTempMax);
-      const max = finiteAt(actor.system, "attributes.hp.max");
-      effectiveMax =
-        max === undefined ? undefined : Math.max(max + req.hpTempMax, 0);
-    }
+    else set("attributes.hp.tempmax", req.hpTempMax);
   }
   // source-derived (dnd5e 6.0.6): `attributes.hp.value` has min 0 and no
   // schema max; the prepared `hp.effectiveMax` is the ceiling dnd5e displays.
@@ -333,9 +339,9 @@ function counterPatch(
       warnings.push("resource_unavailable:hp");
     } else {
       let hp = req.hp;
-      const max = effectiveMax;
+      const max = effectiveMaxOf(actor, patch).hpEffectiveMax;
       if (max !== undefined && hp > max) {
-        hp = Math.max(0, Math.floor(max));
+        hp = max;
         warnings.push("resource_clamped:hp");
       }
       set("attributes.hp.value", hp);
@@ -377,14 +383,18 @@ function counterPatch(
   // source-derived (dnd5e 6.0.6, data/actor/character.mjs L73-83): stored
   // `attributes.death.success` / `.failure` (integers, min 0) and the boolean
   // `attributes.inspiration`. dnd5e's preUpdateHP (templates/attributes.mjs
-  // L665-669) still zeroes both death counters when the same update heals a
-  // character up from 0 hit points.
+  // L665-669) zeroes both death counters when the same update heals a
+  // character up from 0 hit points, whatever the request says: sent as 0, so
+  // the flag records what Foundry holds.
   if (req.deathSaves) {
     if (!hasPath(actor.system, "attributes.death")) {
       warnings.push("resource_unavailable:deathSaves");
     } else {
-      set("attributes.death.success", req.deathSaves.success);
-      set("attributes.death.failure", req.deathSaves.failure);
+      const healed =
+        Number(patch["system.attributes.hp.value"]) > 0 &&
+        Number(valueAt(actor.system, "attributes.hp.value")) <= 0;
+      set("attributes.death.success", healed ? 0 : req.deathSaves.success);
+      set("attributes.death.failure", healed ? 0 : req.deathSaves.failure);
     }
   }
   if (req.inspiration !== undefined) {
@@ -467,34 +477,55 @@ export const dnd5eResourcesV1: Procedure = async (payload) => {
   )
     return { ...result, ...effectiveMaxOf(actor) };
 
-  // Conditions first, then ONE update carrying the counters, then the result
-  // flag with the prepared maximum read after that update: a failure part-way
-  // leaves the sequence unrecorded, so the retry recomputes and finishes (an
-  // explicit `active` toggle is idempotent, a written counter no longer
-  // differs).
+  // Conditions first, then ONE update carrying the counters AND the result
+  // flag: a reader between two updates would see the new values with the old
+  // sequence, and take the app's own write for a Foundry edit. A failure
+  // part-way leaves the sequence unrecorded, so the retry recomputes and
+  // finishes (an explicit `active` toggle is idempotent).
   for (const [cid, active] of toggles)
     await actor.toggleStatusEffect!(cid, { active });
-  if (Object.keys(patch).length > 0) await actor.update(patch);
-  const final: Dnd5eResourcesResultV1 = { ...result, ...effectiveMaxOf(actor) };
-  await actor.update({
+  // What the flag records of the Actor: the prepared maximum, and what Foundry
+  // holds for the next base compare. A path in `sent` counts at its sent value.
+  const stateWith = (sent: Dict) => ({
+    ...effectiveMaxOf(actor, sent),
+    written: writtenFields(req, (field) => {
+      const path = `system.${counterPath(field)}`;
+      return path in sent ? sent[path] : currentCounter(actor, field);
+    }),
+  });
+  const flagWith = (state: ReturnType<typeof stateWith>): Dict => ({
     [`flags.${MODULE_ID}.${FLAG_KEYS.dnd5eResources}`]: {
-      ...final,
+      ...result,
+      ...state,
       // Foundry merges the stored flag: an absent maximum must be deleted, or
       // the previous pass's would still answer a replay.
-      ...(final.hpEffectiveMax === undefined
+      ...(state.hpEffectiveMax === undefined
         ? Object.fromEntries([deletionEntry("hpEffectiveMax")])
         : {}),
       contentDigest,
-      // What Foundry holds after this write, for the next base compare.
-      // dnd5e 6.0.x prepares `attributes.exhaustion` from the exhaustion
-      // effect, which its update hook moves without awaiting: the prepared
-      // value still lags here, so the written level is recorded instead.
-      written: writtenFields(req, (field) =>
-        field === "exhaustion" && "system.attributes.exhaustion" in patch
-          ? req.exhaustion
-          : currentCounter(actor, field),
-      ),
     },
   });
-  return final;
+  const state = stateWith(patch);
+  // Taken now: Foundry expands the object it is given in place.
+  const predicted = canonicalize(state);
+  await actor.update({ ...patch, ...flagWith(state) });
+  // Foundry drops a refused update whole, without an error.
+  if (
+    parseStoredResult(actor, FLAG_KEYS.dnd5eResources)?.result
+      .appliedRevision !== req.sequence
+  )
+    throw new RpcError("procedure_failed", "Foundry did not apply the update");
+
+  // Foundry may prepare another value than the one sent (an Active Effect on
+  // the maximum): the flag alone is corrected. A stop before this leaves the
+  // prediction for a replay, until the next write.
+  // dnd5e 6.0.x prepares `attributes.exhaustion` from the exhaustion effect,
+  // which its update hook moves without awaiting: the prepared value still
+  // lags here, so the sent level stands.
+  const exhaustion = "system.attributes.exhaustion";
+  const actual = stateWith(
+    exhaustion in patch ? { [exhaustion]: patch[exhaustion] } : {},
+  );
+  if (canonicalize(actual) !== predicted) await actor.update(flagWith(actual));
+  return { ...result, ...effectiveMaxOf(actor) };
 };
