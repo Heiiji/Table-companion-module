@@ -52,6 +52,7 @@ class FakeCombat {
   scene: typeof SCENE | null;
   list: FakeCombatant[] = [];
   turns: FakeCombatant[] = [];
+  active = false;
   round = 0;
   turn: number | null = null;
   updates: { changes: Dict; options?: Dict }[] = [];
@@ -75,12 +76,18 @@ class FakeCombat {
   }
   async update(changes: Dict, options?: Dict) {
     this.updates.push({ changes, options });
+    if (changes.active === true) this.activate();
     if ("round" in changes) this.round = changes.round as number;
     if ("turn" in changes) this.turn = changes.turn as number | null;
     const flags = Object.fromEntries(
       Object.entries(changes).filter(([key]) => key.startsWith("flags.")),
     );
     applyUpdate(this as unknown as Dict, flags);
+  }
+  /** Foundry holds one active Combat at most. */
+  activate() {
+    for (const c of combats) c.active = false;
+    this.active = true;
   }
   async delete() {
     this.deleted = true;
@@ -135,6 +142,7 @@ function stub({
       data.scene ? scene : null,
     );
     combats.push(combat);
+    if (data.active === true) combat.activate();
     return combat;
   });
   vi.stubGlobal("game", {
@@ -785,6 +793,34 @@ describe("combat.sync.v1 adopting a Combat started in Foundry", () => {
     await apply(adoption(combat, { sequence: 2, round: 2 }));
     expect(combat.list).toHaveLength(2);
     expect(combat.round).toBe(2);
+  });
+
+  it("makes the Combat it takes over active again once its own is gone", async () => {
+    stub();
+    const combat = foundryCombat();
+    combat.activate();
+    // The app's own fight, sent before it read that one: Foundry's loses its place.
+    const own = "c0ffee00-0000-4000-8000-000000000002";
+    await apply(request({ combatId: own }));
+    expect(combats.map((c) => c.active)).toEqual([false, true]);
+    await apply(
+      request({
+        combatId: own,
+        sequence: 2,
+        state: "ended",
+        activeKey: null,
+        combatants: [],
+      }),
+    );
+    await apply(adoption(combat));
+    expect(combats).toEqual([combat]);
+    expect(combat.active).toBe(true);
+
+    // Another Combat the Gamemaster made active keeps its place.
+    const other = foundryCombat();
+    other.activate();
+    await apply(adoption(combat, { sequence: 2, round: 2 }));
+    expect(combats.map((c) => c.active)).toEqual([false, true]);
   });
 
   it("adds an app entry next to the adopted ones and sets a new initiative", async () => {

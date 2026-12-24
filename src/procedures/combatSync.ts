@@ -677,9 +677,13 @@ export const combatSyncV1: Procedure = async (payload) => {
     appliedDigest: digest,
     warnings,
   };
+  // Foundry holds one active Combat (its turn sounds, the first its tracker opens
+  // on). One this lane created took that from the one it now writes, then was deleted.
+  const isNoneActive = !contentsOf(gameCombats()).some((c) => c.active);
   // `turnEvents: false`: the app already ran its own turn effects.
   await combat.update(
     {
+      ...(isNoneActive && { active: true }),
       round: keepsTurn ? round : req.round,
       turn,
       [`flags.${MODULE_ID}.${FLAG_KEYS.combatSync}`]: {
