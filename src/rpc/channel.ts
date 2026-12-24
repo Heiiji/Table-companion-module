@@ -226,11 +226,11 @@ export class Channel {
   }
 
   /** Ask the backend to enroll this browser's reply key for this Gamemaster
-   * user. Sent while the setup window is open (on opening, and on each backend
-   * hello) and, as "replace", right after « Reset pairing »: the dialog is the
-   * explicit « this browser pairs now » moment, on any GM browser, responder or
-   * not, so whichever of them answers later signs replies the backend accepts.
-   * A backend that keeps a single key ignores it. */
+   * user. Sent by the responder when the backend says it does not know its key
+   * (noteAgent), by any GM browser while its setup window is open (on opening,
+   * and on each backend hello) and, as "replace", right after « Reset pairing ».
+   * The backend takes it only from a user Foundry attests as a Gamemaster; one
+   * that keeps a single key ignores it. */
   private sendEnrollment(mode: "add" | "replace"): void {
     const signer = this.responseSigner;
     if (!signer) return;
@@ -561,6 +561,11 @@ export class Channel {
     setAgentReadsWritten(
       env.capabilities?.includes(CAP_COMBAT_STATE_WRITTEN) ?? false,
     );
+    // Another browser or computer, or cleared site data: every reply signed here
+    // would be dropped. The backend answers with a new hello once enrolled.
+    if (env.pairing === "response_key_mismatch" && isResponder()) {
+      this.sendEnrollment("add");
+    }
   }
 
   /** Subscribe to module-bound `event` envelopes (agent push notifications). */

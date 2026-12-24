@@ -1626,7 +1626,7 @@ describe("Channel response signing", () => {
 });
 
 // Several Gamemaster browsers: each enrolls its own reply key with the backend,
-// only while the setup dialog is open.
+// when it answers for the world with an unknown key or while its setup is open.
 describe("Channel reply-key enrollment", () => {
   async function withKey(responder: boolean) {
     stubGame({ pinned: agentPubB64, responder });
@@ -1651,7 +1651,42 @@ describe("Channel reply-key enrollment", () => {
     expect(recipientsOf(enroll)).toEqual([AGENT_USER]);
   });
 
-  it("never enrolls while the setup is closed", async () => {
+  it("enrolls by itself when it answers for the world and the backend does not know its key", async () => {
+    const pairing = "response_key_mismatch";
+    const { signer } = await withKey(true);
+    await deliver(await sign(agentEnv("hello.ack", { id: "m1", pairing })));
+    const [enroll] = enrollments();
+    expect(enroll.payload).toEqual({ mode: "add" });
+    expect((enroll.peer as Fields).pubKey).toBe(signer.publicKeyB64);
+    expect(recipientsOf(enroll)).toEqual([AGENT_USER]);
+    emitSpy.mockClear();
+    // On a hello, before the ack; nothing more once the backend knows it.
+    await deliver(await sign(agentEnv("hello", { id: "m2", pairing })));
+    expect(emitted().map((e) => e.type)).toEqual(["event", "hello.ack"]);
+    emitSpy.mockClear();
+    await deliver(await sign(agentEnv("hello", { id: "m3" })));
+    expect(enrollments()).toHaveLength(0);
+    // Not from an unsigned claim, not for another table's verdict.
+    await deliver(agentEnv("hello.ack", { id: "m4", pairing }));
+    await deliver(
+      await sign(
+        agentEnv("hello.ack", { id: "m5", pairing: "world_mismatch" }),
+      ),
+    );
+    expect(enrollments()).toHaveLength(0);
+  });
+
+  it("leaves the verdict to the browser that answers for the world", async () => {
+    await withKey(false);
+    await deliver(
+      await sign(
+        agentEnv("hello.ack", { id: "m6", pairing: "response_key_mismatch" }),
+      ),
+    );
+    expect(enrollments()).toHaveLength(0);
+  });
+
+  it("never enrolls a known key while the setup is closed", async () => {
     const { channel } = await withKey(true);
     await deliver(await sign(agentEnv("hello", { id: "h1" })));
     channel.setResponseSigner((await ModuleResponseSigner.generate()).signer);
