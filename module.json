@@ -2,7 +2,7 @@
   "id": "table-companion",
   "title": "Table Companion",
   "description": "Link your world to the Table Companion app for phones and tablets, and invite your players with a QR code. Optional: the app also works without it.",
-  "version": "0.36.0",
+  "version": "0.37.0",
   "authors": [
     {
       "name": "Heiiji"
