@@ -10,6 +10,7 @@ import {
   CAP_BINDING_TAKEOVER,
   CAP_COMBAT_STATE_WRITTEN,
   CAP_COMBAT_SYNC_BASE,
+  CAP_COMBAT_SYNC_PF2E,
   CAP_KNIGHT_SHEET_GLORY,
   CAP_KNIGHT_SHEET_WRITES,
   CAP_WRITE_BASE,
@@ -33,6 +34,10 @@ import {
   SETTING_AGENT_KEY,
 } from "../constants.js";
 import { CAP_TABLE_GATE, MODULE_ID } from "../constants.js";
+import {
+  combatSyncTaken,
+  setAgentTakesPf2eCombat,
+} from "../procedures/combatSync.js";
 import { setAgentReadsWritten } from "../procedures/combatSyncState.js";
 import { CONSUMABLE_USE_CAPABILITY } from "../procedures/pf2eCard.js";
 import {
@@ -72,6 +77,8 @@ function notify(kind: "warn" | "info", message: string): void {
 
 /** At most one failure notice per procedure in this window. */
 const FAILURE_NOTICE_INTERVAL_MS = 30_000;
+/** The combat mirror, withheld with the backend that refuses a pf2e world. */
+const COMBAT_LANE = ["combat.sync.v1", "combat.state.v1"];
 
 /** Snapshot of the agent <-> module link, surfaced to the status UI and the
  * public API. */
@@ -270,7 +277,8 @@ export class Channel {
     // never cross the signed-result gate.
     const caps = this.registry
       .capabilities()
-      .filter((name) => !this.registry.isSignedOnly(name) || this.canSign());
+      .filter((name) => !this.registry.isSignedOnly(name) || this.canSign())
+      .filter((name) => combatSyncTaken() || !COMBAT_LANE.includes(name));
     if (this.canSign()) caps.push(CAP_RESPONSE_SIG);
     // The name and wear fields and the Knight non-player types ride the resources
     // lane: advertised only with it.
@@ -329,7 +337,10 @@ export class Channel {
    * handshake and the setup window — undefined (the field omitted) when nothing
    * is withheld. */
   withheldProcedures(): Record<string, string> | undefined {
-    const withheld = this.registry.unsupported();
+    const withheld = { ...this.registry.unsupported() };
+    if (!combatSyncTaken())
+      for (const name of COMBAT_LANE)
+        withheld[name] ??= "combat mirroring is not available on pf2e";
     return Object.keys(withheld).length > 0 ? withheld : undefined;
   }
 
@@ -561,6 +572,10 @@ export class Channel {
     setAgentReadsWritten(
       env.capabilities?.includes(CAP_COMBAT_STATE_WRITTEN) ?? false,
     );
+    // Told before the backend was heard: say again what this world offers.
+    const takesPf2e = env.capabilities?.includes(CAP_COMBAT_SYNC_PF2E) ?? false;
+    if (setAgentTakesPf2eCombat(takesPf2e) && env.type === "hello.ack")
+      this.sendHello();
     // Another browser or computer, or cleared site data: every reply signed here
     // would be dropped. The backend answers with a new hello once enrolled.
     if (env.pairing === "response_key_mismatch" && isResponder()) {

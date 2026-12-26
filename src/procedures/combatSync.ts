@@ -4,6 +4,7 @@ import {
   foundryGeneration,
   gameActors,
   gameCombats,
+  gameSettings,
   systemId,
   viewedScene,
   type CombatLike,
@@ -116,7 +117,6 @@ export interface CombatSyncResultV1 {
 /** Systems whose worlds the backend never writes to: advertising the mirror
  * there would promise something every request is refused for. */
 const COMBAT_SYNC_REFUSED_SYSTEMS: ReadonlySet<string> = new Set([
-  "pf2e",
   "cyberpunk-red-core",
   "cpred",
 ]);
@@ -130,6 +130,44 @@ export function supportsCombatSyncV1Runtime(): boolean {
     foundryGeneration() >= MINIMUM_COMBAT_SYNC_FOUNDRY_GENERATION &&
     !combatSyncRefusedSystem()
   );
+}
+
+/** Whether the paired backend said, on its last verified hello / hello.ack,
+ * that it takes a Pathfinder 2e combat (`CAP_COMBAT_SYNC_PF2E`). */
+let takesPf2e = false;
+
+/** Recorded by the channel from each verified backend hello / hello.ack. True
+ * when it changes what this world offers. */
+export function setAgentTakesPf2eCombat(on: boolean): boolean {
+  const changed = on !== takesPf2e;
+  takesPf2e = on;
+  return changed && systemId() === "pf2e";
+}
+
+/** False: this world's combat stays in the app, as the paired backend refuses
+ * it (a Pathfinder 2e world, an older backend). */
+export function combatSyncTaken(): boolean {
+  return systemId() !== "pf2e" || takesPf2e;
+}
+
+/** A creature whose name a pf2e world keeps from its players (the setting
+ * « tokens determine NPC name visibility »). Never a player's character. */
+function isNameless(c: CombatantLike): boolean {
+  if (systemId() !== "pf2e" || c.isNPC === false) return false;
+  if (c.playersCanSeeName !== false) return false;
+  try {
+    const setting = "metagame_tokenSetsNameVisibility";
+    return gameSettings()?.get("pf2e", setting) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Whether the app must keep this combatant from its players: hidden, or
+ * nameless there. Only ever read: `hidden` is written when the app asks for
+ * another value than this one, so a name kept secret never hides anybody. */
+export function readsHidden(c: CombatantLike): boolean {
+  return c.hidden === true || isNameless(c);
 }
 
 function nullable<T>(value: unknown, parse: (value: unknown) => T): T | null {
@@ -340,6 +378,12 @@ function mirroredCombat(combatId: string): CombatLike | undefined {
   return matches[0];
 }
 
+/** The app's key of a combatant, or undefined when it carries none. */
+function keyOf(c: CombatantLike): string | undefined {
+  const key = flagValue(c, FLAG_KEYS.combatantKey);
+  return typeof key === "string" ? key : undefined;
+}
+
 /** The Combat id flagged on `combat`, or undefined when it carries none. */
 function flaggedCombatId(combat: CombatLike): unknown {
   const flag = flagValue(combat, FLAG_KEYS.combatSync);
@@ -481,8 +525,11 @@ function existingCombatantData(
   const name = appName(current.name);
   if (foundryKeeps(name, entry.name, written?.name, base?.name))
     delete data.name;
-  const hidden = current.hidden === true;
-  if (foundryKeeps(hidden, entry.hidden, written?.hidden, base?.hidden))
+  const hidden = readsHidden(current);
+  if (
+    hidden === entry.hidden ||
+    foundryKeeps(hidden, entry.hidden, written?.hidden, base?.hidden)
+  )
     delete data.hidden;
   delete data.initiative;
   if (entry.initiative !== null) {
@@ -501,10 +548,10 @@ function existingCombatantData(
 export const combatSyncV1: Procedure = async (payload) => {
   const req = validateCombatSyncV1(payload);
   assertGMResponder("combat.sync.v1");
-  if (!supportsCombatSyncV1Runtime())
+  if (!supportsCombatSyncV1Runtime() || !combatSyncTaken())
     throw new RpcError(
       "unsupported_runtime",
-      combatSyncRefusedSystem()
+      combatSyncRefusedSystem() || !combatSyncTaken()
         ? `combat.sync.v1 is not available on ${systemId()}`
         : `combat.sync.v1 requires Foundry ${MINIMUM_COMBAT_SYNC_FOUNDRY_GENERATION} or later`,
     );
@@ -643,12 +690,23 @@ export const combatSyncV1: Procedure = async (payload) => {
   // index is read from its order after the initiatives landed.
   const turns = combat.setupTurns?.() ?? combat.turns ?? [];
   let turn: number | null = turns.length ? 0 : null;
+  const byKey = new Map(turns.map((c) => [keyOf(c), c]));
+  // A system may refuse a combatant (pf2e: a minion whose token is in view). It
+  // stays in the app alone: said here, it would read as deleted in Foundry.
+  const refused = new Set(
+    creates
+      .map((c) => keyOf(c as CombatantLike))
+      .filter((key) => !byKey.has(key)),
+  );
+  for (const key of refused) warnings.push(`combatant_refused:${key}`);
+  const activeRefused = refused.has(req.activeKey ?? undefined);
   // A Combat without an active combatant (not started, or a write that stopped
   // halfway) has no turn of its own to keep.
   const keepsTurn =
     round >= 1 &&
     queue.length > 0 &&
     (activeDeleted ||
+      activeRefused ||
       foundryKeeps(
         turnValue({ round, activeKey: keyById.get(queue[0]) ?? null }),
         turnValue(asked),
@@ -668,6 +726,22 @@ export const combatSyncV1: Procedure = async (payload) => {
     if (index >= 0) turn = index;
     else warnings.push("active_combatant_missing");
   }
+
+  // What was asked, as Foundry shows it now: the combatants it took, a nameless
+  // one hidden. During the turn of one it refused, its own turn stands.
+  const shownValues = (): CombatValuesV1 => ({
+    ...asked,
+    ...(activeRefused && {
+      round: keepsTurn ? round : req.round,
+      activeKey: turn === null ? null : (keyOf(turns[turn]) ?? null),
+    }),
+    combatants: asked.combatants
+      .filter((c) => !refused.has(c.key))
+      .map((c) => {
+        const held = byKey.get(c.key);
+        return held && isNameless(held) ? { ...c, hidden: true } : c;
+      }),
+  });
 
   const result: CombatSyncResultV1 = {
     schemaVersion: 1,
@@ -689,7 +763,7 @@ export const combatSyncV1: Procedure = async (payload) => {
       [`flags.${MODULE_ID}.${FLAG_KEYS.combatSync}`]: {
         ...result,
         combatId: req.combatId,
-        written: asked,
+        written: shownValues(),
       },
     },
     { turnEvents: false },

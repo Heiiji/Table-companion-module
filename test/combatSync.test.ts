@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   appInitiative,
   combatSyncV1,
+  setAgentTakesPf2eCombat,
   validateCombatSyncV1,
   type CombatSyncResultV1,
   type CombatSyncV1,
@@ -15,7 +16,10 @@ import { setAgentTableGate } from "../src/procedures/upsertShared.js";
 import { RpcError } from "../src/rpc/errors.js";
 import { applyUpdate } from "./support/actorUpsertHarness.js";
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  setAgentTakesPf2eCombat(false);
+  vi.unstubAllGlobals();
+});
 
 const HERO = "actorHero0000001";
 const DRAGON = "actorDragon00001";
@@ -35,6 +39,8 @@ interface FakeCombatant {
   tokenId: string | null;
   sceneId?: string;
   flags: Dict;
+  isNPC?: boolean;
+  playersCanSeeName?: boolean;
 }
 
 let nextId = 0;
@@ -107,7 +113,7 @@ class FakeCombat {
   async createEmbeddedDocuments(_type: string, data: Dict[]) {
     this.embeddedWrites++;
     await this.keepCurrent(() => {
-      for (const d of data)
+      for (const d of data.filter((d) => d.name !== refusedName))
         this.list.push({ id: newId("cbt"), ...(d as object) } as FakeCombatant);
     });
   }
@@ -128,14 +134,19 @@ class FakeCombat {
 }
 
 let combats: FakeCombat[] = [];
+/** The system takes no combatant of this name, like pf2e a minion's token. */
+let refusedName: string | null = null;
 let create: ReturnType<typeof vi.fn>;
 
 function stub({
   isGM = true,
   generation = 14,
   scene = SCENE as typeof SCENE | null,
+  system = "knight",
+  hidesNames = false,
 } = {}) {
   combats = [];
+  refusedName = null;
   create = vi.fn(async (data: Dict) => {
     const combat = new FakeCombat(
       structuredClone(data.flags) as Dict,
@@ -148,6 +159,13 @@ function stub({
   vi.stubGlobal("game", {
     user: { isGM },
     release: { generation },
+    system: { id: system },
+    settings: {
+      get: (scope: string, key: string) =>
+        scope === "pf2e" &&
+        key === "metagame_tokenSetsNameVisibility" &&
+        hidesNames,
+    },
     combats: {
       get contents() {
         return combats;
@@ -1481,5 +1499,124 @@ describe("combat.state.v1 after the mirror wrote (echo)", () => {
       appliedSequence: null,
       combatants: [],
     });
+  });
+});
+
+describe("combat.sync.v1 on Pathfinder 2e", () => {
+  const goblinOf = (combat: FakeCombat) =>
+    combat.list.find((c) => keyOf(c) === "goblin")!;
+  const shown = () => {
+    setAgentReadsWritten(true);
+    try {
+      const [state] = combatStateV1Snapshot().combats;
+      const hidden = (list: { hidden: boolean }[], i: number) =>
+        list[i]?.hidden;
+      const at = state.combatants.findIndex((c) => c.appKey === "goblin");
+      const asked = state.written!.combatants.findIndex(
+        (c) => c.key === "goblin",
+      );
+      return {
+        read: hidden(state.combatants, at),
+        written: hidden(state.written!.combatants, asked),
+        inFoundry: goblinOf(combats[0]).hidden,
+      };
+    } finally {
+      setAgentReadsWritten(false);
+    }
+  };
+  const base = (over: Partial<CombatSyncV1>, hidden: boolean) => {
+    const req = request(over);
+    return {
+      ...req,
+      base: {
+        appliedSequence: req.sequence - 1,
+        round: 1,
+        activeKey: "goblin",
+        combatants: req.combatants.map(({ key, name, initiative }) => ({
+          key,
+          name,
+          initiative: initiative === null ? null : appInitiative(initiative),
+          hidden: key === "goblin" ? hidden : key === "dragon",
+        })),
+      },
+    };
+  };
+  const goblin = (hidden: boolean) =>
+    request().combatants.map((c) =>
+      c.key === "goblin" ? { ...c, hidden } : c,
+    );
+
+  it("refuses the combat while the backend does not take it", async () => {
+    stub({ system: "pf2e" });
+    expect(await rpcCode(apply(request()))).toBe("unsupported_runtime");
+    expect(combats).toHaveLength(0);
+    setAgentTakesPf2eCombat(true);
+    expect((await apply(request())).outcome).toBe("created");
+  });
+
+  it("says a creature whose name the players may not see is hidden, and hides nobody for it", async () => {
+    stub({ system: "pf2e", hidesNames: true });
+    setAgentTakesPf2eCombat(true);
+    await apply(request());
+    Object.assign(goblinOf(combats[0]), {
+      isNPC: true,
+      playersCanSeeName: false,
+    });
+    const hero = combats[0].list.find((c) => keyOf(c) === "hero")!;
+    Object.assign(hero, { isNPC: false, playersCanSeeName: false });
+    expect(shown().read).toBe(true);
+    expect(
+      combatStateV1Snapshot().combats[0].combatants.find(
+        (c) => c.appKey === "hero",
+      )!.hidden,
+    ).toBe(false);
+
+    // The app took it as hidden: an ordinary write leaves Foundry's as it is.
+    await apply(base({ sequence: 2, combatants: goblin(true) }, true));
+    expect(shown()).toEqual({ read: true, written: true, inFoundry: false });
+    // The Gamemaster shows it in the app: nothing moves here, and what is said
+    // to have been written is what is read, so the app does not take it back.
+    await apply(base({ sequence: 3, combatants: goblin(false) }, true));
+    expect(shown()).toEqual({ read: true, written: true, inFoundry: false });
+    // Really hidden, then shown in the app: written.
+    goblinOf(combats[0]).hidden = true;
+    await apply(base({ sequence: 4, combatants: goblin(false) }, true));
+    expect(shown()).toEqual({ read: true, written: true, inFoundry: false });
+    // Its name shown: the app's own choice to hide it is written.
+    goblinOf(combats[0]).playersCanSeeName = true;
+    expect(shown().read).toBe(false);
+    await apply(base({ sequence: 5, combatants: goblin(true) }, false));
+    expect(shown()).toEqual({ read: true, written: true, inFoundry: true });
+  });
+
+  it("reads names from the setting alone", async () => {
+    stub({ system: "pf2e" });
+    setAgentTakesPf2eCombat(true);
+    await apply(request());
+    Object.assign(goblinOf(combats[0]), {
+      isNPC: true,
+      playersCanSeeName: false,
+    });
+    expect(shown().read).toBe(false);
+  });
+
+  it("does not say it wrote a combatant the system refused, and holds the turn during its own", async () => {
+    stub({ system: "pf2e" });
+    setAgentTakesPf2eCombat(true);
+    refusedName = "Goblin";
+    const first = await apply(request({ activeKey: "hero" }));
+    expect(first.warnings).toContain("combatant_refused:goblin");
+    setAgentReadsWritten(true);
+    const written = () => combatStateV1Snapshot().combats[0].written!;
+    expect(written().combatants.map((c) => c.key)).toEqual(["hero", "dragon"]);
+    // The app's order: hero, dragon, goblin; Foundry holds the first two.
+    await apply(request({ sequence: 2, activeKey: "dragon" }));
+    await apply(request({ sequence: 3, activeKey: "goblin" }));
+    expect(combats[0]).toMatchObject({ round: 1, turn: 1 });
+    expect(written()).toMatchObject({ round: 1, activeKey: "dragon" });
+    await apply(request({ sequence: 4, round: 2, activeKey: "hero" }));
+    expect(combats[0]).toMatchObject({ round: 2, turn: 0 });
+    expect(written()).toMatchObject({ round: 2, activeKey: "hero" });
+    setAgentReadsWritten(false);
   });
 });

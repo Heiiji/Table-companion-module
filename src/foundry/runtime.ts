@@ -230,6 +230,10 @@ export interface CombatantLike {
   initiative?: number | null;
   hidden?: boolean;
   flags?: Dict;
+  /** Nobody but the Gamemaster owns its Actor, or it has none. */
+  isNPC?: boolean;
+  /** pf2e: whether its token shows its name to the players. */
+  playersCanSeeName?: boolean;
   getFlag?(namespace: string, key: string): unknown;
 }
 

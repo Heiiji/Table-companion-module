@@ -158,8 +158,9 @@ describe("ProcedureRegistry", () => {
     const registry = new ProcedureRegistry();
     registerBuiltinProcedures(registry);
 
-    // No combat mirror either: the backend never writes to a PF2e world.
-    expect(registry.capabilities()).toEqual(BASE_CAPABILITIES);
+    // The combat mirror is a core lane; the channel withholds it from a backend
+    // that refuses a PF2e world.
+    expect(registry.capabilities()).toEqual(MODERN_CAPABILITIES);
     for (const procedure of RETIRED_PF2_PROCEDURES) {
       expect(registry.get(procedure), procedure).toBeUndefined();
     }
@@ -184,19 +185,18 @@ describe("ProcedureRegistry", () => {
           "pf2e.card.v1",
           "pf2e.resources.v1",
           "pf2e.statistics.v1",
-          ...BASE_CAPABILITIES,
+          ...MODERN_CAPABILITIES,
         ].sort(),
       );
       expect(registry.mutations()).toEqual([
         "actor.image.v1",
+        "combat.sync.v1",
         ...JOURNAL_MUTATIONS,
         "pf2e.card.v1",
         "pf2e.resources.v1",
       ]);
       expect(registry.isSignedOnly("pf2e.resources.v1")).toBe(true);
       expect(registry.unsupported()).toEqual({
-        "combat.state.v1": "combat mirroring is not available on pf2e",
-        "combat.sync.v1": "combat mirroring is not available on pf2e",
         "pf2e.actor.upsert.v1": `pf2e ${version} on Foundry 14; requires pf2e 8.6.1 or a later 8.x on Foundry 14`,
         "pf2e.actor.complete.v1": `pf2e ${version} on Foundry 14; requires pf2e 8.6.1 or a later 8.x on Foundry 14`,
         "pf2e.check.v1": `pf2e ${version} on Foundry 14; requires pf2e 8.5.1 or a later 8.x on Foundry 14 with game.pf2e.Check`,
@@ -264,14 +264,13 @@ describe("ProcedureRegistry", () => {
       });
       const registry = new ProcedureRegistry();
       registerBuiltinProcedures(registry);
-      // Still no combat mirror: only the draft and completion lanes join the
-      // floor.
+      // Only the draft and completion lanes join the floor.
       expect(registry.capabilities(), version).toEqual(
         [
           ...PF2E_LANES,
           "pf2e.card.v1",
           "pf2e.statistics.v1",
-          ...BASE_CAPABILITIES,
+          ...MODERN_CAPABILITIES,
         ].sort(),
       );
       expect(registry.isSignedOnly("pf2e.resources.v1"), version).toBe(true);
@@ -282,14 +281,13 @@ describe("ProcedureRegistry", () => {
       expect(registry.mutations(), version).toEqual(
         [
           "actor.image.v1",
+          "combat.sync.v1",
           ...JOURNAL_MUTATIONS,
           "pf2e.card.v1",
           ...PF2E_LANES,
         ].sort(),
       );
       expect(registry.unsupported(), version).toEqual({
-        "combat.state.v1": "combat mirroring is not available on pf2e",
-        "combat.sync.v1": "combat mirroring is not available on pf2e",
         "pf2e.check.v1": `pf2e ${version} on Foundry 14; requires pf2e 8.5.1 or a later 8.x on Foundry 14 with game.pf2e.Check`,
         "pf2e.reroll.v1": `pf2e ${version} on Foundry 14; requires pf2e 8.5.1 or a later 8.x on Foundry 14 with game.pf2e.Check.rerollFromMessage`,
         "pf2e.followup.v1": `pf2e ${version} on Foundry 14; requires pf2e 8.5.1 or a later 8.x on Foundry 14 with game.pf2e.Check`,
@@ -310,7 +308,7 @@ describe("ProcedureRegistry", () => {
       });
       const registry = new ProcedureRegistry();
       registerBuiltinProcedures(registry);
-      expect(registry.capabilities(), version).toEqual(BASE_CAPABILITIES);
+      expect(registry.capabilities(), version).toEqual(MODERN_CAPABILITIES);
       for (const lane of PF2E_LANES)
         expect(registry.unsupported()[lane], version).toBe(
           `pf2e ${version} on Foundry ${generation}; requires pf2e ${lane === "pf2e.resources.v1" ? "8.5.1" : "8.6.1"} or a later 8.x on Foundry 14`,
@@ -514,7 +512,7 @@ describe("ProcedureRegistry", () => {
     expect(knight.mutations()).toEqual([...MUTATION_PROCEDURES].sort());
 
     // pf2e from the floor: the character-draft, completion, live-counters,
-    // check and card lanes only (no combat mirror).
+    // check and card lanes, and the combat mirror.
     vi.stubGlobal("game", {
       system: { id: "pf2e", version: "8.6.1" },
       release: { generation: 14 },
@@ -524,6 +522,7 @@ describe("ProcedureRegistry", () => {
     registerBuiltinProcedures(pf2e);
     expect(pf2e.mutations()).toEqual([
       "actor.image.v1",
+      "combat.sync.v1",
       ...JOURNAL_MUTATIONS,
       "pf2e.actor.complete.v1",
       "pf2e.actor.upsert.v1",
@@ -662,7 +661,7 @@ describe("ProcedureRegistry", () => {
   });
 
   it("advertises combat.sync.v1 on every system from Foundry 13, and says why not before", () => {
-    for (const id of ["dnd5e", "knight", "custom-system", ""]) {
+    for (const id of ["dnd5e", "knight", "pf2e", "custom-system", ""]) {
       vi.stubGlobal("game", { system: { id }, release: { generation: 13 } });
       const registry = new ProcedureRegistry();
       registerBuiltinProcedures(registry);
@@ -687,7 +686,7 @@ describe("ProcedureRegistry", () => {
   });
 
   it("never advertises combat.sync.v1 on a system the backend does not write to", () => {
-    for (const id of ["pf2e", "cyberpunk-red-core", "cpred"]) {
+    for (const id of ["cyberpunk-red-core", "cpred"]) {
       vi.stubGlobal("game", { system: { id }, release: { generation: 14 } });
       const registry = new ProcedureRegistry();
       registerBuiltinProcedures(registry);

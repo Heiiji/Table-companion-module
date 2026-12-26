@@ -9,6 +9,7 @@ import {
   agentReadsWritten,
   setAgentReadsWritten,
 } from "../src/procedures/combatSyncState.js";
+import { setAgentTakesPf2eCombat } from "../src/procedures/combatSync.js";
 import {
   agentGatesByTable,
   setAgentTableGate,
@@ -1628,9 +1629,9 @@ describe("Channel response signing", () => {
 // Several Gamemaster browsers: each enrolls its own reply key with the backend,
 // when it answers for the world with an unknown key or while its setup is open.
 describe("Channel reply-key enrollment", () => {
-  async function withKey(responder: boolean) {
+  async function withKey(responder: boolean, lanes = false) {
     stubGame({ pinned: agentPubB64, responder });
-    const channel = startChannel();
+    const channel = startChannel(undefined, lanes);
     const { signer } = await ModuleResponseSigner.generate();
     channel.setResponseSigner(signer);
     emitSpy.mockClear();
@@ -1729,6 +1730,45 @@ describe("Channel reply-key enrollment", () => {
     expect(channel.replyKeyEnrolled()).toBe(true);
     await deliver(await sign(agentEnv("hello", { id: "h6" }))); // single-key backend
     expect(channel.replyKeyEnrolled()).toBeNull();
+  });
+
+  it("offers a pf2e world's combat only to a backend that takes it, and says so again once it is heard", async () => {
+    const { channel } = await withKey(true, true);
+    (globalThis as unknown as { game: Fields }).game.system = { id: "pf2e" };
+    const offered = (type: string) => {
+      const env = emitted(type).at(-1)!;
+      return [
+        (env.capabilities as string[]).filter((c) => c.startsWith("combat")),
+        (env.unsupported as Fields | undefined)?.["combat.sync.v1"],
+      ];
+    };
+    const none = [[], "combat mirroring is not available on pf2e"];
+    const all = [
+      ["combat.state.v1", "combat.sync.v1", "combatSyncBaseV1"],
+      undefined,
+    ];
+    const capabilities = ["combatSyncPf2eV1"];
+    try {
+      channel.sendHello();
+      expect(offered("hello")).toEqual(none);
+      // An older backend: as before.
+      await deliver(await sign(agentEnv("hello", { id: "p1" })));
+      expect(offered("hello.ack")).toEqual(none);
+      // It speaks first: the answer says it all, once.
+      emitSpy.mockClear();
+      await deliver(await sign(agentEnv("hello", { id: "p2", capabilities })));
+      expect(offered("hello.ack")).toEqual(all);
+      expect(emitted("hello")).toHaveLength(0);
+      // Back to an older one, then this browser spoke first: said again, once.
+      await deliver(await sign(agentEnv("hello", { id: "p3" })));
+      emitSpy.mockClear();
+      for (const id of ["p4", "p5"])
+        await deliver(await sign(agentEnv("hello.ack", { id, capabilities })));
+      expect(emitted("hello")).toHaveLength(1);
+      expect(offered("hello")).toEqual(all);
+    } finally {
+      setAgentTakesPf2eCombat(false);
+    }
   });
 
   it("follows what the backend can do from its verified hello only", async () => {

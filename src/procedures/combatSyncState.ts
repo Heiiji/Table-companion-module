@@ -10,6 +10,8 @@ import { isResponder } from "../setup/election.js";
 import { pairedAgentUserId } from "../setup/identity.js";
 import {
   appName,
+  combatSyncTaken,
+  readsHidden,
   supportsCombatSyncV1Runtime,
   writtenValues,
   type CombatValuesV1,
@@ -100,7 +102,7 @@ function combatantState(c: CombatantLike): CombatantStateV1 | null {
       typeof init === "number" && Number.isFinite(init)
         ? Math.max(-MAX_INITIATIVE, Math.min(MAX_INITIATIVE, init))
         : null,
-    hidden: c.hidden === true,
+    hidden: readsHidden(c),
     appKey: idOrNull(flagValue(c, FLAG_KEYS.combatantKey), bindingId),
   };
 }
@@ -201,7 +203,7 @@ export function startCombatStateWatcher(channel: Channel): void {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const publish = () => {
     timer = undefined;
-    if (!isResponder() || !pairedAgentUserId()) return;
+    if (!isResponder() || !pairedAgentUserId() || !combatSyncTaken()) return;
     channel.emitEvent(COMBAT_STATE_EVENT, {});
   };
   const schedule = (delay = DEBOUNCE_MS) => {
@@ -210,6 +212,10 @@ export function startCombatStateWatcher(channel: Channel): void {
   };
   const hooks = foundryHooks();
   for (const hook of COMBAT_HOOKS) hooks?.on(hook, () => schedule());
+  // pf2e: a token that shows its name to the players, or no longer.
+  hooks?.on("updateToken", (_token: unknown, changes: unknown) => {
+    if ((changes as Dict | undefined)?.displayName !== undefined) schedule();
+  });
   // A tab that becomes the responder (a GM joined or left) says it too.
   hooks?.on("userConnected", () => schedule(1000));
   schedule(1000);

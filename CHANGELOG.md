@@ -4,6 +4,12 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- A Pathfinder 2e combat now travels both ways between Foundry and the companion app, as it already does on other systems: the round and turn, the initiatives, the combatants added, removed or hidden. It needs a backend that takes it, which says so with `combatSyncPf2eV1`; with an older one nothing changes. When the world lets tokens decide which creature names the players see, a creature whose name they may not see is told to the app as hidden, so the app never shows them its name; nothing is hidden in Foundry for it. A combatant pf2e does not take, such as a minion whose token is on the scene, stays in the app.
+
 ## [0.37.0] - 2026-12-23
 
 ### Added

@@ -6,13 +6,14 @@ import {
   combatStateV1Snapshot,
   startCombatStateWatcher,
 } from "../src/procedures/combatSyncState.js";
+import { setAgentTakesPf2eCombat } from "../src/procedures/combatSync.js";
 import { MODULE_ID, SETTING_AGENT_USER } from "../src/constants.js";
 
 type Dict = Record<string, unknown>;
 
-const handlers: Record<string, Array<() => void>> = {};
-const fire = (hook: string) => {
-  for (const fn of handlers[hook] ?? []) fn();
+const handlers: Record<string, Array<(...args: unknown[]) => void>> = {};
+const fire = (hook: string, ...args: unknown[]) => {
+  for (const fn of handlers[hook] ?? []) fn(...args);
 };
 
 function combatant(id: string, over: Dict = {}): Dict {
@@ -284,11 +285,30 @@ describe("startCombatStateWatcher", () => {
   });
 
   it("never starts on a system the backend does not mirror", () => {
-    stubGame({ system: "pf2e" });
+    stubGame({ system: "cpred" });
     const emit = watch();
     fire("updateCombat");
     vi.advanceTimersByTime(2000);
     expect(emit).not.toHaveBeenCalled();
     expect(handlers.updateCombat).toBeUndefined();
+  });
+
+  it("on pf2e, speaks to a backend that takes its combat, a shown name included", () => {
+    stubGame({ system: "pf2e" });
+    const emit = watch();
+    fire("updateCombat");
+    vi.advanceTimersByTime(2000);
+    expect(emit).not.toHaveBeenCalled();
+    setAgentTakesPf2eCombat(true);
+    try {
+      fire("updateToken", {}, { x: 100 });
+      vi.advanceTimersByTime(2000);
+      expect(emit).not.toHaveBeenCalled();
+      fire("updateToken", {}, { displayName: 50 });
+      vi.advanceTimersByTime(2000);
+      expect(emit).toHaveBeenCalledTimes(1);
+    } finally {
+      setAgentTakesPf2eCombat(false);
+    }
   });
 });
