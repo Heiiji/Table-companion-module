@@ -158,14 +158,17 @@ export function combatSyncTaken(): boolean {
   return systemId() !== "pf2e" || takesPf2e;
 }
 
+const NAMES_SETTING = "metagame_tokenSetsNameVisibility";
+/** `Setting#key` of the setting that hides names (`isNameless`). */
+export const PF2E_NAMES_SETTING = `pf2e.${NAMES_SETTING}`;
+
 /** A creature whose name a pf2e world keeps from its players (the setting
  * « tokens determine NPC name visibility »). Never a player's character. */
 function isNameless(c: CombatantLike): boolean {
   if (systemId() !== "pf2e" || c.isNPC === false) return false;
   if (c.playersCanSeeName !== false) return false;
   try {
-    const setting = "metagame_tokenSetsNameVisibility";
-    return gameSettings()?.get("pf2e", setting) === true;
+    return gameSettings()?.get("pf2e", NAMES_SETTING) === true;
   } catch {
     return false;
   }
@@ -746,8 +749,14 @@ export const combatSyncV1: Procedure = async (payload) => {
     combatants: asked.combatants
       .filter((c) => !refused.has(c.key))
       .map((c) => {
+        // Not one the app read as shown: its name is hidden since, and the
+        // app must see that as a change made here.
+        const known =
+          baseByKey.get(c.key)?.hidden ?? writtenByKey.get(c.key)?.hidden;
         const held = byKey.get(c.key);
-        return held && isNameless(held) ? { ...c, hidden: true } : c;
+        return held && isNameless(held) && known !== false
+          ? { ...c, hidden: true }
+          : c;
       }),
   });
 

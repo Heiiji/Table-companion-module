@@ -10,6 +10,7 @@ import { isResponder } from "../setup/election.js";
 import { pairedAgentUserId } from "../setup/identity.js";
 import {
   appName,
+  PF2E_NAMES_SETTING,
   combatSyncTaken,
   readsHidden,
   supportsCombatSyncV1Runtime,
@@ -216,6 +217,10 @@ export function startCombatStateWatcher(channel: Channel): void {
   hooks?.on("updateToken", (_token: unknown, changes: unknown) => {
     if ((changes as Dict | undefined)?.displayName !== undefined) schedule();
   });
+  for (const hook of ["createSetting", "updateSetting"])
+    hooks?.on(hook, (setting: unknown) => {
+      if ((setting as Dict | undefined)?.key === PF2E_NAMES_SETTING) schedule();
+    });
   // A tab that becomes the responder (a GM joined or left) says it too.
   hooks?.on("userConnected", () => schedule(1000));
   schedule(1000);

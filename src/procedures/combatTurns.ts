@@ -27,6 +27,10 @@ export function playsTurns(): boolean {
  * turn starts in after the fact, and would note the wrong one. */
 const TURN_EVENTS_MS = 2_000;
 
+/** How long the turns of one request may wait in all: well under the time the
+ * backend gives an answer. Past it the turns still play, without waiting. */
+const REQUEST_WAIT_MS = 5_000;
+
 /** A « next turn » clicked this soon after a turn came from the app was aimed
  * at the turn before: the hand was already on its way. */
 const LATE_CLICK_MS = 400;
@@ -47,6 +51,7 @@ async function marked(
   move: () => Promise<unknown>,
   names: string[],
   mark: (data: Dict) => Dict,
+  waitMs = TURN_EVENTS_MS,
 ): Promise<boolean> {
   let wrote = false;
   const ids = names.map(
@@ -64,7 +69,7 @@ async function marked(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let over: number | undefined;
   const settled = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, TURN_EVENTS_MS);
+    timer = setTimeout(resolve, Math.max(waitMs, 0));
     // Called once the turn's automations are done.
     over = hooks().on("combatTurnChange", (which: CombatLike) => {
       if (which === combat) resolve();
@@ -116,6 +121,7 @@ export async function playTurns(
       round,
       (combat.turns ?? []).findIndex((c) => docId(c) === target),
     );
+  const until = Date.now() + REQUEST_WAIT_MS;
   for (let steps = combat.turns?.length ?? 0; steps > 0; steps--) {
     const from = placeNow(combat);
     let landing = NaN;
@@ -132,6 +138,7 @@ export async function playTurns(
         landing = place(combat, to.round, to.turn);
         return mark(to.round, to.turn, Math.max(goal() - landing, 0));
       },
+      Math.min(TURN_EVENTS_MS, until - Date.now()),
     );
     if (!wrote || !went) return "still";
     if (placeNow(combat) !== landing) return "taken";

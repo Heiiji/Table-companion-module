@@ -307,6 +307,15 @@ describe("startCombatStateWatcher", () => {
       fire("updateToken", {}, { displayName: 50 });
       vi.advanceTimersByTime(2000);
       expect(emit).toHaveBeenCalledTimes(1);
+      fire("updateSetting", { key: "core.language" });
+      vi.advanceTimersByTime(2000);
+      expect(emit).toHaveBeenCalledTimes(1);
+      const key = "pf2e.metagame_tokenSetsNameVisibility";
+      fire("createSetting", { key });
+      vi.advanceTimersByTime(2000);
+      fire("updateSetting", { key });
+      vi.advanceTimersByTime(2000);
+      expect(emit).toHaveBeenCalledTimes(3);
     } finally {
       setAgentTakesPf2eCombat(false);
     }

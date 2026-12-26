@@ -1592,6 +1592,20 @@ describe("combat.sync.v1 on Pathfinder 2e", () => {
     expect(shown()).toEqual({ read: true, written: true, inFoundry: true });
   });
 
+  it("does not take a name hidden since the app's last read for something the app knows", async () => {
+    stub({ system: "pf2e", hidesNames: true });
+    setAgentTakesPf2eCombat(true);
+    await apply(request());
+    Object.assign(goblinOf(combats[0]), {
+      isNPC: true,
+      playersCanSeeName: false,
+    });
+    // The app read it shown, and ends a turn: what it reads next must differ
+    // from what is said to be its own, or its players keep the name.
+    await apply(base({ sequence: 2, activeKey: "hero" }, false));
+    expect(shown()).toEqual({ read: true, written: false, inFoundry: false });
+  });
+
   it("reads names from the setting alone", async () => {
     stub({ system: "pf2e" });
     setAgentTakesPf2eCombat(true);
@@ -1875,6 +1889,28 @@ describe("turns played in Pathfinder 2e", () => {
     await to("dragon", 1);
     expect(combat()).toMatchObject({ round: 1, turn: 1 });
     expect(seen()).toEqual(["end Hero", "start Dragon r1"]);
+  });
+
+  it("never waits more than five seconds in all for automations that do not end", async () => {
+    play();
+    await to("hero");
+    vi.useFakeTimers();
+    try {
+      // Two seconds for one turn, then what is left of five.
+      const hooks = (globalThis as unknown as { Hooks: { on: unknown } }).Hooks;
+      const { on } = hooks as { on: (name: string, fn: () => void) => number };
+      hooks.on = (name: string, fn: () => void) =>
+        name === "combatTurnChange" ? -1 : on(name, fn);
+      let done = false;
+      const write = to("hero", 2).then(() => (done = true));
+      await vi.advanceTimersByTimeAsync(4_900);
+      expect(done).toBe(false);
+      await vi.advanceTimersByTimeAsync(200);
+      await write;
+      expect(combat()).toMatchObject({ round: 2, turn: 0 });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("plays nothing on another system", async () => {
