@@ -19,7 +19,7 @@ import {
   playTurns,
   playsTurns,
   turnMoveOptions,
-  turnsUntil,
+  turnsBetween,
 } from "./combatTurns.js";
 import {
   agentGatesByTable,
@@ -793,13 +793,15 @@ export const combatSyncV1: Procedure = async (payload) => {
     if (round < 1 && toRound === 1 && turn === 0 && combat.startCombat) {
       if (await beginCombat(combat, () => mark())) return result;
     } else if (round >= 1 && queue.length > 0 && !reflagged) {
-      // The turn cleared above goes back to its combatant, or to the next one.
-      const held = queue
-        .map((id) => turns.findIndex((c) => docId(c) === id))
-        .find((index) => index >= 0);
-      if (combat.turn == null && held !== undefined)
+      // Counted from the combatant whose turn it was, or the next one: the index
+      // Foundry holds was cleared above, or names another since the initiatives.
+      const held =
+        queue
+          .map((id) => turns.findIndex((c) => docId(c) === id))
+          .find((index) => index >= 0) ?? turn;
+      const ahead = turnsBetween(combat, [round, held], [toRound, turn]);
+      if (ahead !== 0 && combat.turn !== held)
         await combat.update({ turn: held }, { turnEvents: false });
-      const ahead = turnsUntil(combat, toRound, turn);
       // A whole round at most: after a longer absence the turn is only set. So
       // is one the app cannot number (`mark`), or of a Combat put aside.
       if (

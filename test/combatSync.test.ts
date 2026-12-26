@@ -1913,9 +1913,39 @@ describe("turns played in Pathfinder 2e", () => {
     }
   });
 
+  it("plays no turn when only an initiative moved the order", async () => {
+    play();
+    await to("hero");
+    await to("dragon");
+    seen();
+    // The one whose turn it is goes last, then first: the index names another.
+    for (const initiative of [1, 30]) {
+      const combatants = request().combatants.map((c) =>
+        c.key === "dragon" ? { ...c, initiative } : c,
+      );
+      await to("dragon", 1, { combatants });
+      expect(seen()).toEqual([]);
+      expect(combat().turns[combat().turn!].name).toBe("Dragon");
+    }
+    // And then ends their turn: one, from their new place.
+    const combatants = request().combatants.map((c) =>
+      c.key === "dragon" ? { ...c, initiative: 16 } : c,
+    );
+    await to("goblin", 1, { combatants });
+    expect(seen()).toEqual(["end Dragon", "start Goblin r1"]);
+  });
+
+  it.each(["dnd5e", "knight"])("plays them on %s too", async (id) => {
+    play();
+    (globalThis as unknown as { game: Dict }).game.system = { id };
+    await to("hero");
+    await to("dragon");
+    expect(seen()).toEqual(["start Hero r1", "end Hero", "start Dragon r1"]);
+  });
+
   it("plays nothing on another system", async () => {
     play();
-    (globalThis as unknown as { game: Dict }).game.system = { id: "dnd5e" };
+    (globalThis as unknown as { game: Dict }).game.system = { id: "swade" };
     await to("hero");
     await to("dragon");
     expect(combat()).toMatchObject({ round: 1, turn: 1 });

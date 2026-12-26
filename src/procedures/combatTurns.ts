@@ -16,8 +16,10 @@ import { docId, type Dict } from "./upsertShared.js";
  */
 
 /** Systems whose turns are played. Elsewhere the turn is set quietly: their
- * own turn hooks were not checked against what the app already does. */
-const PLAYS_TURNS: ReadonlySet<string> = new Set(["pf2e"]);
+ * own turn hooks were not checked against what the app already does. dnd5e
+ * gives back the uses of its items at a turn's bounds, and knight does nothing:
+ * the app counts neither. */
+const PLAYS_TURNS: ReadonlySet<string> = new Set(["pf2e", "dnd5e", "knight"]);
 
 export function playsTurns(): boolean {
   return PLAYS_TURNS.has(systemId());
@@ -93,13 +95,14 @@ const place = (combat: CombatLike, round: number, turn: number): number =>
 const placeNow = (combat: CombatLike): number =>
   place(combat, combat.round ?? 0, combat.turn ?? -1);
 
-/** How many turns lie between where a Combat is and `round` / `turn`. */
-export function turnsUntil(
+/** How many turns lie between two places of a Combat's order, each a round and
+ * a turn in it. */
+export function turnsBetween(
   combat: CombatLike,
-  round: number,
-  turn: number,
+  from: [number, number],
+  to: [number, number],
 ): number {
-  return place(combat, round, turn) - placeNow(combat);
+  return place(combat, ...to) - place(combat, ...from);
 }
 
 /**
