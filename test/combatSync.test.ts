@@ -1894,19 +1894,30 @@ describe("turns played in Pathfinder 2e", () => {
   it("never waits more than five seconds in all for automations that do not end", async () => {
     play();
     await to("hero");
-    vi.useFakeTimers();
+    const { on } = (
+      globalThis as unknown as {
+        Hooks: { on: (name: string, fn: () => void) => number };
+      }
+    ).Hooks;
+    vi.stubGlobal("Hooks", {
+      on: (name: string, fn: () => void) =>
+        name === "combatTurnChange" ? -1 : on(name, fn),
+      off: (_name: string, which: number) => listeners.delete(which),
+    });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"] });
     try {
-      // Two seconds for one turn, then what is left of five.
-      const hooks = (globalThis as unknown as { Hooks: { on: unknown } }).Hooks;
-      const { on } = hooks as { on: (name: string, fn: () => void) => number };
-      hooks.on = (name: string, fn: () => void) =>
-        name === "combatTurnChange" ? -1 : on(name, fn);
-      let done = false;
-      const write = to("hero", 2).then(() => (done = true));
-      await vi.advanceTimersByTimeAsync(4_900);
-      expect(done).toBe(false);
-      await vi.advanceTimersByTimeAsync(200);
-      await write;
+      const turns: number[] = [];
+      on("updateCombat", () => turns.push(Date.now()));
+      let ended = 0;
+      void to("hero", 2).then(() => (ended = Date.now()));
+      while (!ended) {
+        await vi.advanceTimersByTimeAsync(50);
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      // Two seconds for one turn, two for the next, then what is left of five.
+      expect(turns).toHaveLength(3);
+      expect(ended - turns[0]).toBeGreaterThanOrEqual(4_900);
+      expect(ended - turns[0]).toBeLessThanOrEqual(5_200);
       expect(combat()).toMatchObject({ round: 2, turn: 0 });
     } finally {
       vi.useRealTimers();
