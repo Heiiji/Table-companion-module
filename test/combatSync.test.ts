@@ -11,6 +11,7 @@ import {
   combatStateV1Snapshot,
   setAgentReadsWritten,
 } from "../src/procedures/combatSyncState.js";
+import { startLateClickGuard } from "../src/procedures/combatTurns.js";
 import { MODULE_ID } from "../src/constants.js";
 import { setAgentTableGate } from "../src/procedures/upsertShared.js";
 import { RpcError } from "../src/rpc/errors.js";
@@ -41,6 +42,7 @@ interface FakeCombatant {
   flags: Dict;
   isNPC?: boolean;
   playersCanSeeName?: boolean;
+  isDefeated?: boolean;
 }
 
 let nextId = 0;
@@ -144,11 +146,12 @@ function stub({
   scene = SCENE as typeof SCENE | null,
   system = "knight",
   hidesNames = false,
+  made = FakeCombat,
 } = {}) {
   combats = [];
   refusedName = null;
   create = vi.fn(async (data: Dict) => {
-    const combat = new FakeCombat(
+    const combat = new made(
       structuredClone(data.flags) as Dict,
       data.scene ? scene : null,
     );
@@ -1618,5 +1621,309 @@ describe("combat.sync.v1 on Pathfinder 2e", () => {
     expect(combats[0]).toMatchObject({ round: 2, turn: 0 });
     expect(written()).toMatchObject({ round: 2, activeKey: "hero" });
     setAgentReadsWritten(false);
+  });
+});
+
+/** A pf2e Combat with Foundry's own buttons. A turn that moves with its events
+ * on runs the world's automations after the update, one after the other, then
+ * `combatTurnChange`; like pf2e, a start notes the round it finds. */
+class PlayedCombat extends FakeCombat {
+  seen: string[] = [];
+  clock = 0;
+  /** What a module put in the way of « next turn ». */
+  inTheWay: (() => void) | null = null;
+  private automations = Promise.resolve();
+
+  override async update(changes: Dict, options: Dict = {}) {
+    const was = [this.round, this.turn, this.turns[this.turn ?? -1]] as const;
+    await super.update(changes, options);
+    this.clock +=
+      (options.worldTime as { delta: number } | undefined)?.delta ?? 0;
+    fire("updateCombat", this, changes, options);
+    if (options.turnEvents === false) return;
+    if (was[0] === this.round && was[1] === this.turn) return;
+    const forward =
+      this.round > was[0] ||
+      (this.round === was[0] && (this.turn ?? -1) > (was[1] ?? -1));
+    const now = this.turns[this.turn ?? -1];
+    this.automations = this.automations.then(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (forward && was[2]) this.seen.push(`end ${was[2].name}`);
+      if (forward && now) this.seen.push(`start ${now.name} r${this.round}`);
+      fire("combatTurnChange", this);
+    });
+  }
+  getTimeDelta(fromRound: number, _t: unknown, toRound: number) {
+    return (Math.max(toRound, 1) - Math.max(fromRound, 1)) * 6;
+  }
+  private async go(hook: string, round: number, turn: number, direction = 1) {
+    this.inTheWay?.();
+    const delta = this.getTimeDelta(this.round, null, round);
+    const data: Dict = { round, turn };
+    const options: Dict = { direction, worldTime: { delta } };
+    fire(hook, this, data, options);
+    await this.update(data, options);
+  }
+  async nextTurn() {
+    const next = this.turns.findIndex(
+      (c, i) => i > (this.turn ?? -1) && !c.isDefeated,
+    );
+    if (next >= 0) return this.go("combatTurn", this.round, next);
+    const first = this.turns.findIndex((c) => !c.isDefeated);
+    return this.go("combatRound", this.round + 1, Math.max(first, 0));
+  }
+  async startCombat() {
+    return this.go("combatStart", 1, 0);
+  }
+}
+
+const listeners = new Map<
+  number,
+  [string, (...args: unknown[]) => void, boolean]
+>();
+function fire(hook: string, ...args: unknown[]) {
+  for (const [name, fn] of [...listeners.values()])
+    if (name === hook) fn(...args);
+}
+
+describe("turns played in Pathfinder 2e", () => {
+  function play() {
+    stub({ system: "pf2e", made: PlayedCombat });
+    listeners.clear();
+    let id = 0;
+    vi.stubGlobal("Hooks", {
+      on: (name: string, fn: (...args: unknown[]) => void) => {
+        listeners.set(++id, [name, fn, false]);
+        return id;
+      },
+      off: (_name: string, which: number) => listeners.delete(which),
+    });
+    setAgentTakesPf2eCombat(true);
+  }
+  // Foundry's order: Hero 17, Dragon 12.5, Goblin 8.
+  const combat = () => combats[0] as PlayedCombat;
+  const flag = () => (combat().flags[MODULE_ID] as Dict).combatSync as Dict;
+  let sequence = 0;
+  const to = (activeKey: string, round = 1, over: Partial<CombatSyncV1> = {}) =>
+    apply(request({ sequence: (sequence += 1000), activeKey, round, ...over }));
+  const seen = () => combat().seen.splice(0);
+
+  it("begins a combat as Foundry's button does, the first turn included", async () => {
+    play();
+    await to("hero");
+    expect(seen()).toEqual(["start Hero r1"]);
+    expect(combat()).toMatchObject({ round: 1, turn: 0 });
+    expect(flag()).toMatchObject({ appliedRevision: sequence });
+    expect(listeners.size).toBe(0);
+  });
+
+  it("plays one turn, its mark in the same update, and says nothing twice", async () => {
+    play();
+    await to("hero");
+    seen();
+    combat().updates.length = 0;
+    await to("dragon");
+    expect(seen()).toEqual(["end Hero", "start Dragon r1"]);
+    expect(combat().updates).toHaveLength(1);
+    expect(flag()).toMatchObject({
+      appliedRevision: sequence,
+      written: { round: 1, activeKey: "dragon" },
+    });
+    // Sent again, and a change that moves no turn: no automation.
+    await apply(request({ sequence, activeKey: "dragon" }));
+    await to("dragon", 1, {
+      combatants: request().combatants.map((c) => ({ ...c, hidden: false })),
+    });
+    expect(seen()).toEqual([]);
+  });
+
+  it("catches up turn by turn, each under its own number, and moves the clock with the round", async () => {
+    play();
+    await to("hero");
+    seen();
+    const marks: unknown[] = [];
+    const update = combat().update.bind(combat());
+    combat().update = async (changes, options) => {
+      await update(changes, options);
+      const { appliedRevision, written } = flag() as {
+        appliedRevision: number;
+        written: { round: number; activeKey: string };
+      };
+      marks.push([
+        sequence - appliedRevision,
+        written.round,
+        written.activeKey,
+      ]);
+    };
+    await to("hero", 2);
+    expect(seen()).toEqual([
+      "end Hero",
+      "start Dragon r1",
+      "end Dragon",
+      "start Goblin r1",
+      "end Goblin",
+      "start Hero r2",
+    ]);
+    expect(marks).toEqual([
+      [2, 1, "dragon"],
+      [1, 1, "goblin"],
+      [0, 2, "hero"],
+    ]);
+    expect(combat().clock).toBe(6);
+  });
+
+  it("only sets the turn after more than a round, or in a combat put aside", async () => {
+    play();
+    await to("hero");
+    seen();
+    await to("dragon", 2);
+    expect(combat()).toMatchObject({ round: 2, turn: 1 });
+    expect(seen()).toEqual([]);
+    combat().active = false;
+    combats.push(new PlayedCombat({}, SCENE));
+    combats[1].activate();
+    await to("goblin", 2);
+    expect(combat()).toMatchObject({ round: 2, turn: 2 });
+    expect(seen()).toEqual([]);
+  });
+
+  it("goes back without playing anything, and gives the time back", async () => {
+    play();
+    await to("hero");
+    await to("dragon");
+    await to("goblin");
+    await to("hero", 2);
+    seen();
+    await to("goblin");
+    expect(combat()).toMatchObject({ round: 1, turn: 2, clock: 0 });
+    expect(seen()).toEqual([]);
+  });
+
+  it("stops where Foundry lands when it passes over a defeated combatant", async () => {
+    play();
+    await to("hero");
+    combat().list.find((c) => c.name === "Dragon")!.isDefeated = true;
+    seen();
+    await to("dragon");
+    expect(seen()).toEqual(["end Hero", "start Goblin r1"]);
+    // The turn asked is what is said to be written: the app reads another one,
+    // Foundry's, and follows it.
+    expect(combat()).toMatchObject({ round: 1, turn: 2 });
+    expect(flag()).toMatchObject({
+      appliedRevision: sequence,
+      written: { round: 1, activeKey: "dragon" },
+    });
+    // Everybody else down: one next round, never a second.
+    combat().list.find((c) => c.name === "Goblin")!.isDefeated = true;
+    await to("hero", 2);
+    seen();
+    await to("dragon", 2);
+    expect(combat()).toMatchObject({ round: 3, turn: 0 });
+    expect(seen()).toEqual(["end Hero", "start Hero r3"]);
+  });
+
+  it("leaves the Gamemaster's own move alone", async () => {
+    play();
+    await to("hero");
+    seen();
+    // While the first of two turns plays, the Gamemaster goes back.
+    let moved = false;
+    const on = (
+      globalThis as unknown as {
+        Hooks: { on: (name: string, fn: () => void) => number };
+      }
+    ).Hooks.on;
+    on("combatTurnChange", () => {
+      if (moved) return;
+      moved = true;
+      combat().turn = 0;
+    });
+    await to("goblin");
+    expect(combat()).toMatchObject({ round: 1, turn: 0 });
+    expect(seen()).toEqual(["end Hero", "start Dragon r1"]);
+    expect(flag()).toMatchObject({
+      appliedRevision: sequence,
+      written: { round: 1, activeKey: "goblin" },
+    });
+  });
+
+  it("sets the turn itself when a module holds Foundry's button", async () => {
+    play();
+    await to("hero");
+    seen();
+    combat().nextTurn = async () => undefined;
+    await to("dragon");
+    expect(combat()).toMatchObject({ round: 1, turn: 1 });
+    expect(flag()).toMatchObject({ appliedRevision: sequence });
+    expect(listeners.size).toBe(0);
+  });
+
+  it("puts the turn back after a combatant came or left, then plays the next one", async () => {
+    play();
+    await to("hero");
+    seen();
+    const wolf = {
+      key: "wolf",
+      actorId: null,
+      name: "Wolf",
+      initiative: 20,
+      hidden: false,
+    };
+    await to("hero", 1, { combatants: [...request().combatants, wolf] });
+    expect(combat()).toMatchObject({ round: 1, turn: 1 });
+    expect(seen()).toEqual([]);
+    await to("dragon", 1);
+    expect(combat()).toMatchObject({ round: 1, turn: 1 });
+    expect(seen()).toEqual(["end Hero", "start Dragon r1"]);
+  });
+
+  it("plays nothing on another system", async () => {
+    play();
+    (globalThis as unknown as { game: Dict }).game.system = { id: "dnd5e" };
+    await to("hero");
+    await to("dragon");
+    expect(combat()).toMatchObject({ round: 1, turn: 1 });
+    expect(seen()).toEqual([]);
+  });
+
+  it("holds back a click on the tracker just after a turn came from the app, and nothing else", async () => {
+    play();
+    const clicks: Array<(event: object) => void> = [];
+    vi.stubGlobal("document", {
+      addEventListener: (_t: string, fn: (event: object) => void) =>
+        clicks.push(fn),
+    });
+    startLateClickGuard();
+    const click = (action: string) => {
+      const event = {
+        target: {
+          closest: (selector: string) =>
+            selector.includes(`"${action}"`) ? {} : null,
+        },
+        preventDefault: vi.fn(),
+        stopImmediatePropagation: vi.fn(),
+      };
+      clicks[0](event);
+      return event.stopImmediatePropagation.mock.calls.length === 1;
+    };
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(10_000);
+      await to("hero");
+      now.mockReturnValue(20_000);
+      expect(click("nextTurn")).toBe(false);
+      await to("dragon");
+      now.mockReturnValue(20_399);
+      expect(click("nextTurn")).toBe(true);
+      expect(click("nextRound")).toBe(true);
+      expect(click("previousTurn")).toBe(false);
+      now.mockReturnValue(20_400);
+      expect(click("nextTurn")).toBe(false);
+      // The Gamemaster's own turns never hold the next click.
+      await combat().nextTurn();
+      expect(click("nextTurn")).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
   });
 });

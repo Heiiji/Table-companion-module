@@ -15,6 +15,13 @@ import {
 import { RpcError } from "../rpc/errors.js";
 import type { Procedure } from "../rpc/registry.js";
 import {
+  beginCombat,
+  playTurns,
+  playsTurns,
+  turnMoveOptions,
+  turnsUntil,
+} from "./combatTurns.js";
+import {
   agentGatesByTable,
   SCHEMA_VERSION,
   alreadyApplied,
@@ -50,7 +57,8 @@ import {
  * system. The Combat is found by `flags["table-companion"].combatSync.combatId`
  * (never by name); combatants by `flags["table-companion"].key`, and combatants
  * without that flag (added by the GM in Foundry) are never touched. The turn is
- * set directly, never through `nextTurn()`, so no system turn hook runs twice.
+ * set directly and quietly, except on the systems whose turns are played one by
+ * one with Foundry's own `nextTurn()` (combatTurns.ts).
  * Re-sends converge by sequence/digest stored on the Combat's flag.
  */
 
@@ -751,6 +759,62 @@ export const combatSyncV1: Procedure = async (payload) => {
     appliedDigest: digest,
     warnings,
   };
+  // The mark of this request, or of a turn on the way to it: `left` turns
+  // short, under a lower number, so that a run cut there is finished by the next.
+  const mark = (at?: { round: number; turn: number; left: number }): Dict => ({
+    [`flags.${MODULE_ID}.${FLAG_KEYS.combatSync}`]: {
+      ...result,
+      combatId: req.combatId,
+      ...(at?.left
+        ? {
+            appliedRevision: req.sequence - at.left,
+            written: {
+              ...shownValues(),
+              round: at.round,
+              activeKey: keyOf(turns[at.turn]) ?? null,
+            },
+          }
+        : { written: shownValues() }),
+    },
+  });
+
+  let toRound = keepsTurn ? round : req.round;
+  let quietly: Dict = { turnEvents: false };
+  if (playsTurns() && !keepsTurn && turn !== null) {
+    if (round < 1 && toRound === 1 && turn === 0 && combat.startCombat) {
+      if (await beginCombat(combat, () => mark())) return result;
+    } else if (round >= 1 && queue.length > 0 && !reflagged) {
+      // The turn cleared above goes back to its combatant, or to the next one.
+      const held = queue
+        .map((id) => turns.findIndex((c) => docId(c) === id))
+        .find((index) => index >= 0);
+      if (combat.turn == null && held !== undefined)
+        await combat.update({ turn: held }, { turnEvents: false });
+      const ahead = turnsUntil(combat, toRound, turn);
+      // A whole round at most: after a longer absence the turn is only set. So
+      // is one the app cannot number (`mark`), or of a Combat put aside.
+      if (
+        ahead >= 1 &&
+        ahead <= turns.length &&
+        (ahead === 1 || req.sequence - ahead >= landed) &&
+        combat.active &&
+        combat.nextTurn
+      ) {
+        const target = docId(turns[turn]);
+        const end = await playTurns(combat, toRound, target, (r, t, left) =>
+          mark({ round: r, turn: t, left }),
+        );
+        if (end === "arrived") return result;
+        // The Gamemaster's own move stands: the app reads that it differs.
+        if (end === "taken") {
+          toRound = combat.round ?? toRound;
+          turn = combat.turn ?? turn;
+        }
+      } else if (ahead < 0) {
+        quietly = turnMoveOptions(combat, toRound, turn);
+      }
+    }
+  }
   // Foundry holds one active Combat (its turn sounds, the first its tracker opens
   // on). One this lane created took that from the one it now writes, then was deleted.
   const isNoneActive = !contentsOf(gameCombats()).some((c) => c.active);
@@ -758,15 +822,11 @@ export const combatSyncV1: Procedure = async (payload) => {
   await combat.update(
     {
       ...(isNoneActive && { active: true }),
-      round: keepsTurn ? round : req.round,
+      round: toRound,
       turn,
-      [`flags.${MODULE_ID}.${FLAG_KEYS.combatSync}`]: {
-        ...result,
-        combatId: req.combatId,
-        written: shownValues(),
-      },
+      ...mark(),
     },
-    { turnEvents: false },
+    quietly,
   );
   return result;
 };

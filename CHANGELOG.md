@@ -10,6 +10,11 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A Pathfinder 2e combat now travels both ways between Foundry and the companion app, as it already does on other systems: the round and turn, the initiatives, the combatants added, removed or hidden. It needs a backend that takes it, which says so with `combatSyncPf2eV1`; with an older one nothing changes. When the world lets tokens decide which creature names the players see, a creature whose name they may not see is told to the app as hidden, so the app never shows them its name; nothing is hidden in Foundry for it. A combatant pf2e does not take, such as a minion whose token is on the scene, stays in the app.
 
+### Changed
+
+- In a Pathfinder 2e world, a turn ended in the companion app is played by Foundry as if the Gamemaster had clicked « next turn »: what runs at the end and at the start of a turn runs, once, and the world clock moves with the round. After an absence of the Gamemaster's browser, the turns of at most one round are played one by one; past that the turn is only set, as before. Foundry's choice to pass over a defeated combatant is kept.
+- A click on « next turn » or « next round » less than 0.4 seconds after a turn came from the companion app is held back: it was aimed at the turn before, and would have passed over a combatant.
+
 ## [0.37.0] - 2026-12-23
 
 ### Added

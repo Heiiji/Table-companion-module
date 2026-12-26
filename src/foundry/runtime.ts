@@ -185,7 +185,7 @@ type NotificationsLike = Partial<
   Record<"info" | "warn" | "error", (message: string) => void>
 >;
 
-interface HooksLike {
+export interface HooksLike {
   on(hook: string, fn: (...args: never[]) => void): number;
   off?(hook: string, id: unknown): void;
 }
@@ -252,6 +252,16 @@ export interface CombatLike {
   combatant?: CombatantLike | null;
   getFlag?(namespace: string, key: string): unknown;
   setupTurns?(): CombatantLike[];
+  /** The world time between two turns, in seconds. */
+  getTimeDelta?(
+    fromRound: number,
+    fromTurn: number | null,
+    toRound: number,
+    toTurn: number | null,
+  ): number;
+  /** Foundry's own buttons. */
+  nextTurn?(): Promise<unknown>;
+  startCombat?(): Promise<unknown>;
   update(changes: Dict, options?: Dict): Promise<unknown>;
   delete(): Promise<unknown>;
   createEmbeddedDocuments(type: "Combatant", data: Dict[]): Promise<unknown>;
