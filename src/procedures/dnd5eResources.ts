@@ -336,6 +336,31 @@ function effectiveMaxOf(
     : { hpEffectiveMax: Math.max(0, Math.floor(max)) };
 }
 
+/** Two more numbers dnd5e prepares and stores nowhere, which the companion apps
+ * show: the armor class and the initiative bonus. source-derived (dnd5e 6.0.6:
+ * `attributes.ac.value`, `attributes.init.total`). Read there alone, never
+ * written by an app. */
+const STATED = {
+  ac: "attributes.ac.value",
+  initiative: "attributes.init.total",
+} as const;
+
+/** The members of the flag that differ from what Foundry prepares now; an
+ * unknown number is deleted. */
+function statedUpdate(actor: ActorLike, flag: unknown): Dict {
+  const changed: Dict = {};
+  for (const [member, path] of Object.entries(STATED)) {
+    const value = finiteAt(actor.system, path);
+    const now = value === undefined ? undefined : Math.floor(value);
+    if (valueAt(flag, member) === now) continue;
+    if (now === undefined) {
+      const [key, deletion] = deletionEntry(member);
+      changed[key] = deletion;
+    } else changed[member] = now;
+  }
+  return changed;
+}
+
 /** The flag member that records `max`. Foundry merges the stored flag: an
  * unknown maximum must be deleted, or the previous one would stay. */
 function maximumMember(max: number | undefined): Dict {
@@ -579,16 +604,18 @@ async function applyResources(
   return { ...result, ...effectiveMaxOf(actor) };
 }
 
-/** The update that brings the recorded maximum to the prepared one; undefined
- * when they agree. */
+/** The update that brings the recorded maximum, armor class and initiative to
+ * the prepared ones; undefined when they agree. */
 function maximumUpdate(actor: ActorLike): Dict | undefined {
   const { hpEffectiveMax } = effectiveMaxOf(actor);
   const flag = flagValue(actor, FLAG_KEYS.dnd5eResources);
-  if (valueAt(flag, "hpEffectiveMax") === hpEffectiveMax) return undefined;
-  return {
-    [`flags.${MODULE_ID}.${FLAG_KEYS.dnd5eResources}`]:
-      maximumMember(hpEffectiveMax),
+  const members = {
+    ...(valueAt(flag, "hpEffectiveMax") !== hpEffectiveMax &&
+      maximumMember(hpEffectiveMax)),
+    ...statedUpdate(actor, flag),
   };
+  if (Object.keys(members).length === 0) return undefined;
+  return { [`flags.${MODULE_ID}.${FLAG_KEYS.dnd5eResources}`]: members };
 }
 
 /** Everything that moves the prepared maximum is one of these writes: the
@@ -610,8 +637,8 @@ const MAXIMUM_HOOKS = [
 const DEBOUNCE_MS = 250;
 
 /**
- * Keep the prepared maximum of every character in its result flag, where the
- * companion apps read it: dnd5e never stores it, and a write of theirs is not
+ * Keep the prepared maximum of every character in its result flag, with its
+ * armor class and its initiative, where the companion apps read them: dnd5e never stores it, and a write of theirs is not
  * the only thing that moves it (the Aid spell cast in Foundry). From the
  * elected responder only and once paired, one Actor after the other, and only
  * where the number differs. A flag that holds nothing else is no applied write

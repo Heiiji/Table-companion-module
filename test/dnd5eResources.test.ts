@@ -1242,6 +1242,35 @@ describe("the prepared maximum, kept in the flag", () => {
     expect(actors[0].updates).toHaveLength(1);
   });
 
+  it("records the armor class and the initiative beside it, and only what moved", async () => {
+    const actor = fakeCharacter();
+    await run(actor, request({ hp: 12 }));
+    const written = structuredClone(flagOf(actor));
+    const attributes = actor.system.attributes as Record<string, unknown>;
+    attributes.ac = { value: 15 };
+    attributes.init = { total: 3 };
+    watch([actor]);
+    await settle();
+    expect(actor.updates.at(-1)).toEqual({ [FLAG]: { ac: 15, initiative: 3 } });
+    expect(flagOf(actor)).toEqual({ ...written, ac: 15, initiative: 3 });
+    // A shield, then a number dnd5e no longer prepares; nothing at rest.
+    attributes.ac = { value: 17 };
+    for (const fn of handlers.updateItem) fn();
+    await settle();
+    expect(actor.updates.at(-1)).toEqual({ [FLAG]: { ac: 17 } });
+    attributes.init = {};
+    for (const fn of handlers.updateActor) fn();
+    await settle();
+    expect(flagOf(actor)).toEqual({ ...written, ac: 17 });
+    const writes = actor.updates.length;
+    for (const fn of handlers.updateActor) fn();
+    await settle();
+    expect(actor.updates).toHaveLength(writes);
+    // The next write of the app keeps them.
+    await run(actor, request({ hp: 11, sequence: 99 } as never));
+    expect(flagOf(actor)).toMatchObject({ ac: 17 });
+  });
+
   it.each([
     ["Aid cast", "createActiveEffect", 25],
     ["Aid ended", "deleteActiveEffect", 15],
