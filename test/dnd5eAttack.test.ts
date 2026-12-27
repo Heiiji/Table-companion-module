@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   dnd5eAttackV1,
@@ -421,6 +422,26 @@ describe("its damage", () => {
 });
 
 describe("dnd5e.attack.v1", () => {
+  it("answers the very keys the backend and the apps read", async () => {
+    const shared = JSON.parse(
+      readFileSync(
+        new URL("./fixtures/dnd5e-attack-v1.json", import.meta.url),
+        "utf8",
+      ),
+    );
+    const shape = (v: unknown): unknown =>
+      Array.isArray(v)
+        ? v.slice(0, 1).map(shape)
+        : v && typeof v === "object"
+          ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, shape(x)]))
+          : typeof v;
+    for (const { request } of Object.values<Dict>(shared))
+      expect(validateDnd5eAttackV1(request)).toEqual(request);
+    faces = [4, 20];
+    expect(shape(await call())).toEqual(shape(shared.attack.result));
+    expect(shape(await damage())).toEqual(shape(shared.damage.result));
+  });
+
   it("takes the documented payloads and nothing else", () => {
     expect(validateDnd5eAttackV1(payload())).toEqual(payload());
     for (const over of [
