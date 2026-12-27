@@ -50,6 +50,15 @@ export function statusesValue(value: unknown, path: string): string[] {
   return [...seen];
 }
 
+/** Whether this version of the system has the status: Foundry's toggle throws
+ * for one it does not know. */
+function isOffered(id: string): boolean {
+  const config = (globalThis as { CONFIG?: unknown }).CONFIG as
+    { statusEffects?: Iterable<{ id?: string }> } | undefined;
+  const offered = config?.statusEffects;
+  return !offered || [...offered].some((status) => status.id === id);
+}
+
 /** Brings the Actor's statuses to `wanted`, by Foundry's own toggle, and
  * answers those that did not take. */
 export async function writeStatuses(
@@ -58,7 +67,7 @@ export async function writeStatuses(
 ): Promise<string[]> {
   const held = currentStatuses(actor);
   const moved = KNIGHT_STATUSES.filter((id) => wanted.has(id) !== held.has(id));
-  for (const id of moved)
+  for (const id of moved.filter(isOffered))
     await actor.toggleStatusEffect?.(id, { active: wanted.has(id) });
   const after = currentStatuses(actor);
   return moved.filter((id) => wanted.has(id) !== after.has(id));

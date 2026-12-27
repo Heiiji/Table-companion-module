@@ -2152,6 +2152,48 @@ describe("a Knight gang of linked tokens", () => {
     expect(combat().list).toHaveLength(5);
   });
 
+  it("leaves with all its tokens", async () => {
+    await play();
+    await to("hero", 1, {
+      combatants: request().combatants.filter((c) => c.key !== "goblin"),
+    });
+    expect(combat().list.map((c) => c.name)).toEqual(["Hero", "Dragon"]);
+    expect(shown().names).toEqual(["Hero", "Dragon"]);
+  });
+
+  it("is hidden, and moved in the order, with all its tokens", async () => {
+    await play();
+    const gang = () => combat().list.filter((c) => c.actorId === GANG);
+    await to("hero", 1, {
+      combatants: request().combatants.map((c) =>
+        c.key === "goblin" ? { ...c, hidden: true, initiative: 3 } : c,
+      ),
+    });
+    expect(gang().map((c) => [c.hidden, c.initiative])).toEqual([
+      [true, 3],
+      [true, 3],
+      [true, 3],
+    ]);
+    expect(shown().names).toEqual(["Hero", "Dragon", "Goblin"]);
+  });
+
+  it("keeps the app's turn when the order changes under another of its tokens", async () => {
+    await play();
+    await to("goblin");
+    await to("dragon");
+    await combat().nextTurn();
+    combat().seen.length = 0;
+    // The Dragon goes up, before everybody: Rank 3 now follows Rank 2.
+    await to("dragon", 1, {
+      combatants: request().combatants.map((c) =>
+        c.key === "dragon" ? { ...c, initiative: 30 } : c,
+      ),
+    });
+    expect(shown()).toMatchObject({ active: "Dragon" });
+    expect(combat()).toMatchObject({ round: 1, turn: 0 });
+    expect(combat().seen).toEqual([]);
+  });
+
   it("is as many gangs as it has unlinked tokens", async () => {
     await play({ token: { actorLink: false } });
     expect(shown().names).toHaveLength(5);

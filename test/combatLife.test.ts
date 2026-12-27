@@ -328,9 +328,14 @@ describe("a creature's life in combat.state.v1", () => {
     });
   });
 
-  it("reads a combatant without a token as the world's Actor", () => {
+  it("is the world's Actor without a token only when its tokens would be", async () => {
     at("a").token = null;
-    expect(state().a.linked).toBe(true);
+    // As every new token of it would be born wounded, nothing is said nor done.
+    expect(state().a.life).toBeUndefined();
+    await apply(request({ a: { life: { hp: 0 }, defeated: true } }));
+    expect(order).toEqual(["combat"]);
+    Object.assign(at("a").actor!, { prototypeToken: { actorLink: true } });
+    expect(state().a).toMatchObject({ linked: true, life: { hp: 7 } });
   });
 
   it("counts the status of the fallen, which a system sets without the combatant", () => {
@@ -468,6 +473,21 @@ describe("a creature's life in combat.sync.v1", () => {
     );
     expect(at("b").isDefeated).toBe(false);
     expect(at("b").actor!.statuses.size).toBe(0);
+  });
+
+  it("marks a linked creature in this combat alone, and lifts a status it has", async () => {
+    await apply(request({ c: { life: { hp: 0 }, defeated: true } }));
+    expect(at("c").defeated).toBe(true);
+    expect(order.join()).not.toContain("dead");
+    at("c").actor!.statuses.add("dead");
+    await apply(
+      request(
+        { c: { life: { hp: 3 }, defeated: false } },
+        { c: { life: { hp: 0 }, defeated: true } },
+      ),
+    );
+    expect(at("c").defeated).toBe(false);
+    expect(at("c").actor!.statuses.has("dead")).toBe(false);
   });
 
   it("lifts a fall only the status says", async () => {

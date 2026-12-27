@@ -2150,6 +2150,15 @@ describe("actor.resources.v1 conditions", () => {
     expect(toggled).toEqual([]);
   });
 
+  it("does not ask for one this version of the system has not", async () => {
+    const { toggled } = wearing([]);
+    vi.stubGlobal("CONFIG", { statusEffects: [{ id: "peur" }] });
+    expect(await apply(only({ conditions: ["choc", "peur"] }))).toMatchObject({
+      warnings: ["condition_unavailable:choc"],
+    });
+    expect(toggled).toEqual(["peur true"]);
+  });
+
   it("says which did not take", async () => {
     wearing([], ["choc"]);
     expect(await apply(only({ conditions: ["choc", "peur"] }))).toMatchObject({

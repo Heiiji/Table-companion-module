@@ -55,6 +55,8 @@ export interface ActorLike {
    * this one was duplicated from (« Duplicate » records it), or null. */
   _stats?: { duplicateSource?: string | null };
   items?: { contents?: ActorItemLike[] } | Iterable<ActorItemLike>;
+  /** What a token made from it is given. */
+  prototypeToken?: { actorLink?: boolean };
   getFlag?(namespace: string, key: string): unknown;
   /** Foundry's own permission test (ownership, `default`, GM role). */
   testUserPermission?(

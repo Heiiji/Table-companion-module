@@ -13,6 +13,17 @@ const gangOf = (c: CombatantLike): string | undefined =>
     ? (c.actorId ?? undefined)
     : undefined;
 
+/** The combatants that are one fighter with `c`: its gang's, or itself. */
+export function sameFighter(
+  combatants: CombatantLike[],
+  c: CombatantLike,
+): CombatantLike[] {
+  const gang = gangOf(c);
+  return gang === undefined
+    ? [c]
+    : combatants.filter((o) => gangOf(o) === gang);
+}
+
 /** By place in `turns`, the combatant the app knows there; undefined where a
  * gang seen before plays again. A gang goes by the one the app has a key for,
  * whatever the order becomes. */

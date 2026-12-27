@@ -3,7 +3,12 @@ import {
   writeFighter,
   type CombatFighterV1,
 } from "./combatLife.js";
-import { appFighters, appTurnAt, appTurnsBetween } from "./combatGangs.js";
+import {
+  appFighters,
+  appTurnAt,
+  appTurnsBetween,
+  sameFighter,
+} from "./combatGangs.js";
 import { writeEffects, type CombatStatesV1 } from "./combatStates.js";
 import { parseCustomStates, type Pf2eCustomStateV1 } from "./pf2eStates.js";
 import { MODULE_ID } from "../constants.js";
@@ -758,12 +763,18 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
     } else unkeyed.set(docId(c), c);
   }
   const wanted = new Set(req.combatants.map((c) => c.key));
-  // Another token of a gang already in the fight is nobody's to remove: the
-  // app does not see it.
-  const seen = new Set(appFighters(combat.turns ?? []));
-  const removals = [...existing]
-    .filter(([key, c]) => !wanted.has(key) && (seen.has(c) || !c.tokenId))
-    .map(([, c]) => docId(c));
+  // A gang leaves with all its tokens. Another token of one still in the fight
+  // is nobody's to remove: the app does not see it.
+  const all = contentsOf(combat.combatants);
+  const seen = new Set(appFighters(all));
+  const removals = [
+    ...new Set(
+      [...existing]
+        .filter(([key, c]) => !wanted.has(key) && (seen.has(c) || !c.tokenId))
+        .flatMap(([, c]) => (seen.has(c) ? sameFighter(all, c) : [c]))
+        .map(docId),
+    ),
+  ];
   const usedTokens = new Set(
     contentsOf(combat.combatants)
       .filter((c) => c.tokenId && !removals.includes(docId(c)))
@@ -795,6 +806,16 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
         data.flags = { [MODULE_ID]: { [FLAG_KEYS.combatantKey]: entry.key } };
       }
       updates.push({ _id: docId(current), ...data });
+      // Hidden, or moved in the order, a gang is so with all its tokens.
+      const { hidden, initiative } = data;
+      if (hidden !== undefined || initiative !== undefined)
+        for (const c of sameFighter(all, current))
+          if (c !== current)
+            updates.push({
+              _id: docId(c),
+              ...(hidden !== undefined && { hidden }),
+              ...(initiative !== undefined && { initiative }),
+            });
     } else if (baseByKey.has(entry.key) || writtenByKey.has(entry.key)) {
       // Foundry had it and has it no more: the Gamemaster deleted it there.
       activeDeleted ||= entry.key === req.activeKey;
@@ -854,6 +875,14 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
   // index is read from its order after the initiatives landed.
   const turns = combat.setupTurns?.() ?? combat.turns ?? [];
   let turn: number | null = turns.length ? 0 : null;
+  const keyAt = (index: number): string | null => {
+    const fighter = appTurnAt(turns, index);
+    return (fighter && keyOf(fighter)) ?? null;
+  };
+  const seatOf = (key: string): number | undefined => {
+    const index = appFighters(turns).findIndex((c) => c && keyOf(c) === key);
+    return index < 0 ? undefined : index;
+  };
   const byKey = new Map(turns.map((c) => [keyOf(c), c]));
   // A system may refuse a combatant (pf2e: a minion whose token is in view). It
   // stays in the app alone: said here, it would read as deleted in Foundry.
@@ -888,11 +917,12 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
       .map((id) => turns.findIndex((c) => docId(c) === id))
       .find((index) => index >= 0);
     turn = held ?? turn;
+    // To the app too: another token of a gang may now follow somebody else.
+    if (heldKey !== null && turn !== null && keyAt(turn) !== heldKey)
+      turn = seatOf(heldKey) ?? turn;
   } else if (req.activeKey !== null) {
-    const index = appFighters(turns).findIndex(
-      (c) => c && flagValue(c, FLAG_KEYS.combatantKey) === req.activeKey,
-    );
-    if (index >= 0) turn = index;
+    const index = seatOf(req.activeKey);
+    if (index !== undefined) turn = index;
     else warnings.push("active_combatant_missing");
   }
 
@@ -928,10 +958,6 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
     appliedRevision: req.sequence,
     appliedDigest: digest,
     warnings,
-  };
-  const keyAt = (index: number): string | null => {
-    const fighter = appTurnAt(turns, index);
-    return (fighter && keyOf(fighter)) ?? null;
   };
   // The mark of this request, or of a turn on the way to it: `left` turns
   // short, under a lower number, so that a run cut there is finished by the next.

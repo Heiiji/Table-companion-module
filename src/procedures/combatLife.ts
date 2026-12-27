@@ -131,7 +131,7 @@ function gauges(actor: ActorLike, pools: Pools, of: "value" | "max") {
 }
 
 /** What a combatant shows of its creature, or null for a player's character,
- * and for a combatant without an Actor. */
+ * and for a combatant that is no creature of its own. */
 export function fighterState(c: CombatantLike): {
   linked: boolean;
   life: CombatLifeV1;
@@ -143,6 +143,9 @@ export function fighterState(c: CombatantLike): {
   const pools = poolsOf(actor);
   const life = actor && pools && gauges(actor, pools, "value");
   if (!actor || !life) return null;
+  // No token, of an Actor whose tokens are creatures of their own: written on
+  // the Actor, its wounds would be every new token's.
+  if (!c.token && !isLinked(c)) return null;
   const lifeMax = gauges(actor, pools, "max");
   return {
     linked: isLinked(c),
@@ -153,9 +156,10 @@ export function fighterState(c: CombatantLike): {
   };
 }
 
-/** Whether the combatant is the world's Actor itself: a linked token, or none. */
+/** Whether the combatant is the world's Actor itself: its token is linked, or
+ * would be. */
 export const isLinked = (c: CombatantLike): boolean =>
-  !c.token || c.token.actorLink === true;
+  (c.token ?? c.actor?.prototypeToken)?.actorLink === true;
 
 /** The status counts too: a damage card of Knight sets it and leaves
  * `defeated` as it was. */
@@ -251,10 +255,13 @@ export async function writeFighter(
       await combat.updateEmbeddedDocuments("Combatant", [
         { _id: docId(c), defeated },
       ]);
-    await actor.toggleStatusEffect?.(defeatedStatus(), {
-      overlay: true,
-      active: defeated,
-    });
+    // On a linked token the status would outlive the combat, and leave the
+    // creature out of the next one: its combatant alone is marked.
+    if (!defeated || !isLinked(c))
+      await actor.toggleStatusEffect?.(defeatedStatus(), {
+        overlay: true,
+        active: defeated,
+      });
   }
   return states;
 }

@@ -9,7 +9,11 @@ import {
   MAX_EXHAUSTION,
   currentConditions,
 } from "./dnd5eResources.js";
-import { KNIGHT_STATUSES, currentStatuses } from "./knightStates.js";
+import {
+  KNIGHT_STATUSES,
+  currentStatuses,
+  writeStatuses,
+} from "./knightStates.js";
 import {
   PF2E_CONDITION_SLUGS,
   conditionWrites,
@@ -148,7 +152,13 @@ export async function writeStates(
     } else wanted[key] = value;
   }
   if (!Object.keys(wanted).length) return { took, refused: again };
-  if (systemId() === "pf2e") {
+  if (systemId() === "knight") {
+    const now = new Set(Object.keys(creatureStates(actor)));
+    for (const [id, value] of Object.entries(wanted))
+      if (value > 0) now.add(id);
+      else now.delete(id);
+    await writeStatuses(actor, now);
+  } else if (systemId() === "pf2e") {
     for (const write of conditionWrites(actor, wanted, new Set(), [], {
       hpLoss: 0,
     }))
