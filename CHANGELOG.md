@@ -10,6 +10,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - A Pathfinder 2e combat now travels both ways between Foundry and the companion app, as it already does on other systems: the round and turn, the initiatives, the combatants added, removed or hidden. It needs a backend that takes it, which says so with `combatSyncPf2eV1`; with an older one nothing changes. When the world lets tokens decide which creature names the players see, a creature whose name they may not see is told to the app as hidden, so the app never shows them its name; nothing is hidden in Foundry for it. A combatant pf2e does not take, such as a minion whose token is on the scene, stays in the app.
 - Each creature of a combat keeps its own hit points on both sides, in Pathfinder 2e, Fifth Edition and Knight: a goblin hurt in Foundry or in the companion app is that goblin alone, not the others of the same Actor. A creature marked as defeated on one side is out of the fight on the other.
+- Each creature of a combat keeps its own conditions too, in Pathfinder 2e and Fifth Edition: a goblin put to sleep on one side sleeps on the other, and the others stay awake. In Pathfinder 2e, a condition a world's module already lowers at the end of a turn is not lowered a second time by the companion app, and the custom conditions it gives a creature are worn by that creature's token.
 
 ### Changed
 

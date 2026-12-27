@@ -102,7 +102,7 @@ export const DND5E_CONDITION_IDS = [
 const KNOWN_CONDITIONS: ReadonlySet<string> = new Set(DND5E_CONDITION_IDS);
 
 /** dnd5e's exhaustion levels (source-derived, dnd5e 6.0.6: `levels: 6`). */
-const MAX_EXHAUSTION = 6;
+export const MAX_EXHAUSTION = 6;
 
 /** Three successes or three failures end the death saves (dnd5e 6.0.6 rolls
  * them to 3; the schema itself has no max). */
@@ -262,7 +262,7 @@ export function validateDnd5eActorResourcesV1(
  * `actor.statuses`: it also carries implied ids (a stunned effect implies
  * incapacitated), and comparing on it would delete the stunned effect when
  * the app's set lacks « incapacitated ». */
-function currentConditions(actor: ActorLike): Set<string> {
+export function currentConditions(actor: ActorLike): Set<string> {
   const held = new Set<string>();
   for (const effect of contentsOf(actor.effects)) {
     if (effect.type !== "condition") continue;

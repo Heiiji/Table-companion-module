@@ -1744,7 +1744,13 @@ describe("Channel reply-key enrollment", () => {
     };
     const none = [[], "combat mirroring is not available on pf2e"];
     const all = [
-      ["combat.state.v1", "combat.sync.v1", "combatLifeV1", "combatSyncBaseV1"],
+      [
+        "combat.state.v1",
+        "combat.sync.v1",
+        "combatLifeV1",
+        "combatStatesV1",
+        "combatSyncBaseV1",
+      ],
       undefined,
     ];
     const capabilities = ["combatSyncPf2eV1"];

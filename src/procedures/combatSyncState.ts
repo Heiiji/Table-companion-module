@@ -16,6 +16,14 @@ import {
   type CombatLifeV1,
 } from "./combatLife.js";
 import {
+  agentReadsStates,
+  combatAutomation,
+  isStateItem,
+  type CombatStatesV1,
+} from "./combatStates.js";
+import { isAutomationSetting } from "./pf2eStates.js";
+import { MAX_ENVELOPE_BYTES } from "../constants.js";
+import {
   appName,
   PF2E_NAMES_SETTING,
   combatSyncSettled,
@@ -67,6 +75,7 @@ interface CombatantStateV1 {
   linked?: boolean;
   life?: CombatLifeV1;
   defeated?: boolean;
+  states?: CombatStatesV1;
   lifeMax?: CombatLifeV1;
 }
 
@@ -87,6 +96,8 @@ export interface CombatStateV1 {
   schemaVersion: 1;
   truncated: boolean;
   combats: CombatStateEntryV1[];
+  /** The states a Pathfinder world lowers itself at the end of a turn. */
+  automation?: { frightened: boolean; stunned: boolean };
 }
 
 /** Whether the paired backend said, on its last verified hello / hello.ack,
@@ -126,15 +137,22 @@ function combatantState(c: CombatantLike): CombatantStateV1 | null {
 /** `written` as this backend reads it. */
 function readableWritten(combat: CombatLike): CombatValuesV1 | null {
   const written = readsWritten ? writtenValues(combat) : null;
-  if (!written || agentReadsLife()) return written;
+  if (!written || (agentReadsLife() && agentReadsStates())) return written;
   return {
     ...written,
-    combatants: written.combatants.map(({ key, name, initiative, hidden }) => ({
-      key,
-      name,
-      initiative,
-      hidden,
-    })),
+    combatants: written.combatants.map((c) => {
+      const { key, name, initiative, hidden, life, defeated } = c;
+      return {
+        key,
+        name,
+        initiative,
+        hidden,
+        ...(agentReadsLife() && {
+          ...(life && { life }),
+          ...(defeated !== undefined && { defeated }),
+        }),
+      };
+    }),
   };
 }
 
@@ -205,8 +223,28 @@ export function combatStateV1Snapshot(): CombatStateV1 {
     combats.length = MAX_COMBATS;
     truncated = true;
   }
-  return { schemaVersion: 1, truncated, combats };
+  const automation = agentReadsStates() ? combatAutomation() : null;
+  const state: CombatStateV1 = {
+    schemaVersion: 1,
+    truncated,
+    combats,
+    ...(automation && { automation }),
+  };
+  // A crowd with many states each: the first combat (the app's) keeps them
+  // longest. Left out, a creature's states are unknown, never none.
+  for (const kept of [1, 0]) {
+    if (utf8Length(JSON.stringify(state)) <= MAX_STATE_BYTES) break;
+    for (const { combatants, written } of combats.slice(kept))
+      for (const c of [...combatants, ...(written?.combatants ?? [])])
+        delete c.states;
+  }
+  return state;
 }
+
+/** Under the envelope cap, with room for the reply around it. */
+const MAX_STATE_BYTES = MAX_ENVELOPE_BYTES - 8 * 1024;
+
+const utf8Length = (text: string) => new TextEncoder().encode(text).length;
 
 /** `combat.state.v1`: the snapshot, on demand (a read; no argument), never of
  * a request half applied. */
@@ -254,7 +292,12 @@ export function startCombatStateWatcher(channel: Channel): void {
   });
   for (const hook of ["createSetting", "updateSetting"])
     hooks?.on(hook, (setting: unknown) => {
-      if ((setting as Dict | undefined)?.key === PF2E_NAMES_SETTING) schedule();
+      const key = (setting as Dict | undefined)?.key;
+      if (
+        key === PF2E_NAMES_SETTING ||
+        (agentReadsStates() && isAutomationSetting(key))
+      )
+        schedule();
     });
   // A creature of a combat is hurt, healed, falls or rises. A token's own Actor
   // fires the same hooks as the world's, on every client.
@@ -268,10 +311,23 @@ export function startCombatStateWatcher(channel: Channel): void {
   hooks?.on("updateActor", (actor: unknown, changes: unknown) => {
     if ((changes as Dict | undefined)?.system !== undefined) creature(actor);
   });
-  for (const hook of ["createActiveEffect", "deleteActiveEffect"])
-    hooks?.on(hook, (effect: unknown) =>
-      creature((effect as { parent?: unknown } | undefined)?.parent),
-    );
+  const parentOf = (doc: unknown) =>
+    (doc as { parent?: unknown } | undefined)?.parent;
+  for (const hook of [
+    "createActiveEffect",
+    "updateActiveEffect",
+    "deleteActiveEffect",
+  ])
+    hooks?.on(hook, (effect: unknown) => creature(parentOf(effect)));
+  // pf2e keeps its conditions as Items.
+  for (const hook of ["createItem", "updateItem", "deleteItem"])
+    hooks?.on(hook, (item: unknown) => {
+      if (agentReadsStates() && isStateItem(item)) creature(parentOf(item));
+    });
+  // An automation switched on or off changes who counts a state down.
+  hooks?.on("clientSettingChanged", (key: unknown) => {
+    if (agentReadsStates() && isAutomationSetting(key)) schedule();
+  });
   // A tab that becomes the responder (a GM joined or left) says it too.
   hooks?.on("userConnected", () => schedule(1000));
   schedule(1000);

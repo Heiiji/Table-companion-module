@@ -5,6 +5,13 @@ import {
   systemId,
 } from "../foundry/runtime.js";
 import {
+  agentReadsStates,
+  creatureStates,
+  statesValue,
+  writeStates,
+  type CombatStatesV1,
+} from "./combatStates.js";
+import {
   contentsOf,
   docId,
   finiteAt,
@@ -36,6 +43,8 @@ export interface CombatFighterV1 {
   life?: CombatLifeV1;
   /** Out of the fight, as the combat tracker shows it. */
   defeated?: boolean;
+  /** Its own states by key, 1 for one without a value: the whole set. */
+  states?: CombatStatesV1;
 }
 
 export const GAUGES = ["hp", "armour", "energy"] as const;
@@ -121,6 +130,7 @@ export function fighterState(c: CombatantLike): {
   linked: boolean;
   life: CombatLifeV1;
   defeated: boolean;
+  states?: CombatStatesV1;
   lifeMax?: CombatLifeV1;
 } | null {
   const actor = c.actor;
@@ -133,6 +143,7 @@ export function fighterState(c: CombatantLike): {
     linked: !c.token || c.token.actorLink === true,
     life,
     defeated: isDefeated(c),
+    ...(agentReadsStates() && { states: creatureStates(actor) }),
     ...(lifeMax && { lifeMax }),
   };
 }
@@ -142,9 +153,9 @@ export function fighterState(c: CombatantLike): {
 const isDefeated = (c: CombatantLike): boolean =>
   c.isDefeated === true || c.defeated === true;
 
-/** The `life` and `defeated` a combatant of a request carries. */
+/** The `life`, `defeated` and `states` a combatant of a request carries. */
 export function fighterValues(
-  p: { life?: unknown; defeated?: unknown },
+  p: { life?: unknown; defeated?: unknown; states?: unknown },
   path: string,
   invalid: (message: string) => never,
 ): CombatFighterV1 {
@@ -168,6 +179,8 @@ export function fighterValues(
       invalid(`${path}.defeated must be a boolean`);
     fighter.defeated = p.defeated;
   }
+  if (p.states !== undefined)
+    fighter.states = statesValue(p.states, `${path}.states`, invalid);
   return fighter;
 }
 
@@ -179,8 +192,10 @@ function defeatedStatus(): string {
 }
 
 /** Writes what the app changed of a creature, on the combatant's own Actor:
- * its hit points in one update, never above their maximum, then its fall as
- * the combat tracker marks it. `keeps` says a value is Foundry's to keep. */
+ * its hit points in one update, never above their maximum, its states, then its
+ * fall as the combat tracker marks it. `keeps` says a value is Foundry's to
+ * keep; `refused`, the states it did not take last time. Answers what it took of
+ * the states asked. */
 export async function writeFighter(
   combat: CombatLike,
   c: CombatantLike,
@@ -188,40 +203,51 @@ export async function writeFighter(
   keeps: <T>(
     now: T,
     value: T,
-    of: (f?: CombatFighterV1) => T | undefined,
+    of: (f: CombatFighterV1) => T | undefined,
   ) => boolean,
-): Promise<void> {
+  refused: ReadonlySet<string>,
+): Promise<{ took: CombatStatesV1; refused: string[] } | undefined> {
   const now = fighterState(c);
   const actor = c.actor;
-  if (!now || !actor) return;
+  if (!now || !actor) return undefined;
   const pools = poolsOf(actor)!;
   const changes: Record<string, unknown> = {};
   for (const gauge of GAUGES) {
     const value = asked.life?.[gauge];
     const shown = now.life[gauge];
     if (value === undefined || shown === undefined || shown === value) continue;
-    if (keeps(shown, value, (f) => f?.life?.[gauge])) continue;
+    if (keeps(shown, value, (f) => f.life?.[gauge])) continue;
     const most = now.lifeMax?.[gauge];
     changes[`system.${pools[gauge]!.value}`] =
       most === undefined ? value : Math.min(value, most);
   }
   if (Object.keys(changes).length) await actor.update(changes);
+  const states =
+    asked.states &&
+    (await writeStates(
+      actor,
+      asked.states,
+      (held, value, key) =>
+        keeps(held, value, (f) => f.states && (f.states[key] ?? 0)),
+      refused,
+    ));
   const defeated = asked.defeated;
   if (
-    defeated === undefined ||
+    defeated !== undefined &&
     // Read again: a system may mark the fall on the update above.
-    isDefeated(c) === defeated ||
-    keeps(now.defeated, defeated, (f) => f?.defeated)
-  )
-    return;
-  if (c.defeated !== defeated)
-    await combat.updateEmbeddedDocuments("Combatant", [
-      { _id: docId(c), defeated },
-    ]);
-  await actor.toggleStatusEffect?.(defeatedStatus(), {
-    overlay: true,
-    active: defeated,
-  });
+    isDefeated(c) !== defeated &&
+    !keeps(now.defeated, defeated, (f) => f.defeated)
+  ) {
+    if (c.defeated !== defeated)
+      await combat.updateEmbeddedDocuments("Combatant", [
+        { _id: docId(c), defeated },
+      ]);
+    await actor.toggleStatusEffect?.(defeatedStatus(), {
+      overlay: true,
+      active: defeated,
+    });
+  }
+  return states;
 }
 
 /** True for a change of `actor` a shared combat shows. */

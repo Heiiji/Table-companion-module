@@ -551,6 +551,19 @@ const conditionsOf = (actor: ActorLike, slug: string) =>
     (i) => i.type === "condition" && valueAt(i.system, "slug") === slug,
   );
 
+/** The conditions of `actor` that are its own (`isFree`), by slug: their value,
+ * 1 for one without. */
+export function freeConditions(actor: ActorLike): Record<string, number> {
+  const held: Record<string, number> = {};
+  for (const slug of PF2E_CONDITION_SLUGS) {
+    const item = conditionsOf(actor, slug).find(isFree);
+    if (!item) continue;
+    const value = valueAt(item.system, "value.value");
+    held[slug] = typeof value === "number" && value >= 1 ? value : 1;
+  }
+  return held;
+}
+
 /** The adapter's filter (source-derived, pf2e 8.6.1 `ConditionPF2e.isLocked`):
  * a condition another item granted, or one locked by a parent, is pf2e's to
  * move — never the app's. */
@@ -701,7 +714,7 @@ function creationLoss(item: ActorItemLike): number {
 
 /** Condition writes, by item id on free condition items only. `pending`
  * gathers the hit points pf2e is still taking for the conditions created. */
-function conditionWrites(
+export function conditionWrites(
   actor: ActorLike,
   wanted: Record<string, number>,
   refusedBefore: ReadonlySet<string>,

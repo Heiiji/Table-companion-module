@@ -13,6 +13,7 @@ import {
   type CombatStateV1,
 } from "../src/procedures/combatSyncState.js";
 import { setAgentReadsLife } from "../src/procedures/combatLife.js";
+import { setAgentReadsStates } from "../src/procedures/combatStates.js";
 import { MODULE_ID, SETTING_AGENT_USER } from "../src/constants.js";
 import type { Channel } from "../src/rpc/channel.js";
 import { RpcError } from "../src/rpc/errors.js";
@@ -37,6 +38,10 @@ class FakeActor {
   statuses = new Set<string>();
   updates: Dict[] = [];
   own: Dict = {};
+  /** Its embedded documents, once they differ from the world's Actor's. */
+  ownItems: Dict[] | undefined;
+  ownEffects: Dict[] | undefined;
+  immune = new Set<string>();
   /** A system or a module refuses the update: Foundry then resolves all the same. */
   refuses = false;
   hold: Promise<void> | undefined;
@@ -63,8 +68,58 @@ class FakeActor {
     order.push(`${this.label} ${id} ${active}`);
     if (active) this.statuses.add(id);
     else this.statuses.delete(id);
+    if (id === "dead") return;
+    this.ownEffects = this.effects.contents.filter((e) => e.id !== id);
+    if (active) this.ownEffects.push(condition5e(id));
+  }
+  get effects(): { contents: Dict[] } {
+    return {
+      contents:
+        this.ownEffects ??
+        (this.base instanceof FakeActor ? this.base.effects.contents : []),
+    };
+  }
+  get items(): { contents: Dict[] } {
+    return {
+      contents:
+        this.ownItems ??
+        (this.base instanceof FakeActor ? this.base.items.contents : []),
+    };
+  }
+  async increaseCondition(slug: string, { value }: { value: number }) {
+    order.push(`${this.label} ${slug} ${value}`);
+    if (this.immune.has(slug)) return;
+    this.ownItems = [...this.items.contents, conditionPf2e(slug, value)];
+  }
+  async createEmbeddedDocuments(_: string, data: Dict[]) {
+    order.push(`${this.label} wears ${data.map((d) => d.name).join()}`);
+    this.ownItems = [
+      ...this.items.contents,
+      ...data.map((d) => ({ ...d, id: d._id, update: async () => {} })),
+    ];
+  }
+  async deleteEmbeddedDocuments(_: string, ids: string[]) {
+    order.push(`${this.label} loses ${ids.length}`);
+    this.ownItems = this.items.contents.filter(
+      (i) => !ids.includes(i.id as string),
+    );
   }
 }
+
+const condition5e = (id: string): Dict => ({
+  id,
+  type: "condition",
+  system: { type: id },
+});
+
+const VALUED = new Set(["frightened", "sickened", "drained"]);
+let made = 0;
+const conditionPf2e = (slug: string, value = 1, flags: Dict = {}): Dict => ({
+  id: `cond${String(++made).padStart(12, "0")}`,
+  type: "condition",
+  flags,
+  system: { slug, value: { value: VALUED.has(slug) ? value : null } },
+});
 
 interface FakeCombatant extends Dict {
   id: string;
@@ -76,7 +131,10 @@ interface FakeCombatant extends Dict {
 const HP = { attributes: { hp: { value: 7, max: 7, effectiveMax: 7 } } };
 
 let goblin: FakeActor;
-let combat: Dict & { combatants: { contents: FakeCombatant[] } };
+let combat: Dict & {
+  combatants: { contents: FakeCombatant[] };
+  turns: FakeCombatant[];
+};
 
 function fighter(
   key: string,
@@ -162,7 +220,13 @@ const hpOf = (key: string) =>
   (at(key).actor!.system as typeof HP).attributes.hp.value;
 
 let sequence = 0;
-type Asked = { life?: Dict; defeated?: boolean };
+type Asked = {
+  life?: Dict;
+  defeated?: boolean;
+  states?: Dict;
+  effects?: Dict[];
+  effectsKey?: string;
+};
 
 function request(asked: Record<string, Asked>, base?: Record<string, Asked>) {
   const entry = (key: string, f?: Asked) => ({
@@ -219,6 +283,7 @@ beforeEach(() => {
     },
   });
   setAgentReadsLife(true);
+  setAgentReadsStates(false);
   setAgentReadsWritten(true);
   setAgentTakesPf2eCombat(true);
   world();
@@ -226,6 +291,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setAgentReadsLife(false);
+  setAgentReadsStates(false);
   setAgentReadsWritten(false);
   setAgentTakesPf2eCombat(false);
   vi.useRealTimers();
@@ -398,12 +464,306 @@ describe("a creature's life in combat.sync.v1", () => {
     [{ life: { temp: 1 } }],
     [{ life: 3 }],
     [{ defeated: "yes" }],
+    [{ states: ["prone"] }],
+    [{ states: { prone: 0 } }],
+    [{ states: { prone: 100 } }],
+    [{ states: { "Prone!": 1 } }],
+    [
+      {
+        states: Object.fromEntries(
+          Array.from({ length: 65 }, (_, i) => [`s${i}`, 1]),
+        ),
+      },
+    ],
+    [{ effectsKey: "xyz" }],
   ])("refuses %j", (asked) => {
     for (const req of [
       request({ a: asked as Asked }),
       request({}, { a: asked as Asked }),
     ])
       expect(() => validateCombatSyncV1(req)).toThrow(RpcError);
+  });
+});
+
+describe("a creature's states", () => {
+  const statesOf = (key: string) => state5(key).states;
+  const state5 = (key: string) =>
+    combatStateV1Snapshot().combats[0].combatants.find((c) => c.name === key)!;
+  const custom = (n: number): Dict => ({
+    id: `0b8f1a52-0000-4000-8000-00000000000${n}`,
+    name: `Marked ${n}`,
+    effects: [],
+  });
+
+  beforeEach(() => setAgentReadsStates(true));
+
+  const settings: Dict = {};
+  function pathfinder() {
+    world("pf2e");
+    Object.assign((globalThis as unknown as { game: Dict }).game, {
+      modules: new Map([["xdy-pf2e-workbench", { active: true }]]),
+      pf2e: {
+        ConditionManager: {
+          updateConditionValue: async (
+            id: string,
+            actor: FakeActor,
+            value: number,
+          ) => {
+            actor.ownItems = actor.items.contents.map((i) =>
+              i.id === id
+                ? {
+                    ...i,
+                    system: { ...(i.system as Dict), value: { value } },
+                  }
+                : i,
+            );
+          },
+        },
+      },
+      settings: { get: (_: string, key: string) => settings[key] },
+    });
+  }
+
+  it("reads each token's own, not what another state grants", () => {
+    pathfinder();
+    at("a").actor!.ownItems = [
+      conditionPf2e("grabbed"),
+      conditionPf2e("off-guard", 1, { pf2e: { grantedBy: { id: "x" } } }),
+      conditionPf2e("frightened", 2),
+    ];
+    expect(statesOf("a")).toEqual({ grabbed: 1, frightened: 2 });
+    expect(statesOf("b")).toEqual({});
+    expect(statesOf("c")).toEqual({});
+  });
+
+  it("reads Fifth Edition's conditions and the 2024 exhaustion", () => {
+    world("dnd5e", "npc", {
+      attributes: { ...HP.attributes, exhaustion: 2 },
+    });
+    at("a").actor!.ownEffects = [condition5e("prone"), condition5e("bloodied")];
+    expect(statesOf("a")).toEqual({ prone: 1, exhaustion: 2 });
+    (globalThis as unknown as { game: Dict }).game.settings = {
+      get: (_: string, key: string) =>
+        key === "rulesVersion" ? "legacy" : undefined,
+    };
+    expect(statesOf("a")).toEqual({ prone: 1 });
+  });
+
+  it("says none for Knight, and nothing to a backend that does not read them", async () => {
+    world("knight", "bande", { sante: { value: 5, max: 5 } });
+    expect(state5("a")).toMatchObject({ life: { hp: 5 } });
+    expect(state5("a")).not.toHaveProperty("states");
+    world();
+    await apply(request({ a: { life: { hp: 7 }, states: { prone: 1 } } }));
+    setAgentReadsStates(false);
+    const read = JSON.stringify(combatStateV1Snapshot());
+    expect(read).toContain("life");
+    expect(read).not.toMatch(/states|automation|effectsKey/);
+  });
+
+  it("puts to sleep one goblin alone (Fifth Edition)", async () => {
+    await apply(request({ a: { states: { unconscious: 1, exhaustion: 3 } } }));
+    expect(at("a").actor!.updates).toEqual([
+      { "system.attributes.exhaustion": 3 },
+    ]);
+    expect(statesOf("a")).toMatchObject({ unconscious: 1 });
+    expect(statesOf("b")).toEqual({});
+    expect(goblin.updates).toEqual([]);
+    expect(goblin.ownEffects).toBeUndefined();
+  });
+
+  it("raises, lowers and removes one goblin's alone (Pathfinder)", async () => {
+    pathfinder();
+    await apply(request({ b: { states: { frightened: 2, prone: 1 } } }));
+    expect(statesOf("b")).toEqual({ frightened: 2, prone: 1 });
+    await apply(
+      request(
+        { b: { states: { frightened: 1 } } },
+        { b: { states: { frightened: 2, prone: 1 } } },
+      ),
+    );
+    expect(statesOf("b")).toEqual({ frightened: 1 });
+    expect(goblin.ownItems).toBeUndefined();
+    expect(statesOf("a")).toEqual({});
+  });
+
+  it("keeps what the Gamemaster set since the app read it, state by state", async () => {
+    pathfinder();
+    await apply(request({ a: { states: { frightened: 2 } } }));
+    at("a").actor!.ownItems = [
+      conditionPf2e("frightened", 1),
+      conditionPf2e("sickened", 2),
+      // The app does not know it, so it never says it.
+      conditionPf2e("friendly"),
+    ];
+    await apply(
+      request(
+        { a: { states: { frightened: 3, prone: 1 } } },
+        { a: { states: { frightened: 2 } } },
+      ),
+    );
+    expect(statesOf("a")).toEqual({
+      frightened: 1,
+      sickened: 2,
+      friendly: 1,
+      prone: 1,
+    });
+    // Kept there, still asked by the app: the next reading tells it apart.
+    expect(
+      combatStateV1Snapshot().combats[0].written!.combatants[0].states,
+    ).toEqual({ frightened: 3, prone: 1 });
+  });
+
+  it("says what an immune creature took, and does not ask it again", async () => {
+    pathfinder();
+    at("a").actor!.immune.add("prone");
+    const asked = { a: { states: { prone: 1, frightened: 1 } } };
+    await apply(request(asked));
+    const written = () =>
+      combatStateV1Snapshot().combats[0].written!.combatants[0].states;
+    expect(written()).toEqual({ frightened: 1 });
+    order.length = 0;
+    await apply(request(asked, { a: { states: { frightened: 1 } } }));
+    expect(order).toEqual(["combat"]);
+    expect(written()).toEqual({ frightened: 1 });
+    // Asked for no more, then again: tried again.
+    await apply(
+      request(
+        { a: { states: { frightened: 1 } } },
+        { a: { states: { frightened: 1 } } },
+      ),
+    );
+    at("a").actor!.immune.clear();
+    await apply(request(asked, { a: { states: { frightened: 1 } } }));
+    expect(statesOf("a")).toEqual({ prone: 1, frightened: 1 });
+  });
+
+  it("writes the states before the turn, and lifts the fall last", async () => {
+    await apply(
+      request({
+        a: { life: { hp: 0 }, states: { prone: 1 }, defeated: true },
+      }),
+    );
+    expect(order).toEqual([
+      'a {"system.attributes.hp.value":0}',
+      "a prone true",
+      `combatant ${at("a").id} true`,
+      "a dead true",
+      "combat",
+    ]);
+  });
+
+  it("has one creature wear the custom states it is given, whole", async () => {
+    pathfinder();
+    await apply(
+      request({
+        a: {
+          states: {},
+          effects: [custom(1), custom(2)],
+          effectsKey: "0123456789abcdef",
+        },
+      }),
+    );
+    expect(order).toContain("a wears Marked 1,Marked 2");
+    expect(goblin.ownItems).toBeUndefined();
+    const written = combatStateV1Snapshot().combats[0].written!.combatants[0];
+    expect(written.effectsKey).toBe("0123456789abcdef");
+    expect(JSON.stringify(written)).not.toContain("Marked");
+    order.length = 0;
+    await apply(request({ a: { states: {}, effectsKey: "0123456789abcdef" } }));
+    expect(order).toEqual(["combat"]);
+    await apply(request({ a: { states: {}, effects: [] } }));
+    expect(order).toContain("a loses 2");
+    expect(() =>
+      validateCombatSyncV1(
+        request({ a: { effects: [1, 2, 3, 4, 5].map(custom) } }),
+      ),
+    ).toThrow(RpcError);
+  });
+
+  it("names the states a Pathfinder world lowers itself", () => {
+    expect(combatStateV1Snapshot()).not.toHaveProperty("automation");
+    pathfinder();
+    settings.decreaseFrightenedConditionEachTurn = true;
+    expect(combatStateV1Snapshot().automation).toEqual({
+      frightened: true,
+      stunned: false,
+    });
+  });
+
+  it("leaves the states out of a reading too heavy for the envelope", () => {
+    pathfinder();
+    const crowd = (key: string) => {
+      const actor = new FakeActor(GOBLIN, "npc", goblin, key);
+      actor.ownItems = [
+        "blinded",
+        "clumsy",
+        "concealed",
+        "confused",
+        "controlled",
+        "dazzled",
+        "deafened",
+        "encumbered",
+        "enfeebled",
+        "fascinated",
+        "fatigued",
+        "fleeing",
+        "immobilized",
+        "invisible",
+        "paralyzed",
+        "petrified",
+        "quickened",
+        "restrained",
+        "stupefied",
+        "unconscious",
+        "undetected",
+        "unnoticed",
+      ].map((slug) => conditionPf2e(slug));
+      return fighter(key, actor, { actorLink: false });
+    };
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => crowd(`${n}n${i}`));
+    const other = (n: number) => ({
+      ...combat,
+      id: `combatFoundry00${n}`,
+      flags: {},
+      turns: many(63),
+    });
+    combat.turns = many(20);
+    const game = (globalThis as unknown as { game: Dict }).game;
+    game.combats = { contents: [other(2), combat, other(3), other(4)] };
+    const [first, ...others] = combatStateV1Snapshot().combats;
+    expect(first.combatants.every((c) => c.states)).toBe(true);
+    expect(others.flatMap((o) => o.combatants).some((c) => c.states)).toBe(
+      false,
+    );
+    // The app's own, and what it asked of it.
+    const turns = many(64);
+    combat.turns = turns;
+    const states = Object.fromEntries(
+      Array.from({ length: 50 }, (_, i) => [`state-number-${i}`, 1]),
+    );
+    (combat.flags as Dict)[MODULE_ID] = {
+      combatSync: {
+        combatId: APP_COMBAT,
+        written: {
+          round: 1,
+          activeKey: null,
+          combatants: turns.map(({ name }) => ({
+            key: name,
+            name,
+            initiative: 1,
+            hidden: false,
+            states,
+          })),
+        },
+      },
+    };
+    game.combats = { contents: [combat] };
+    const alone = combatStateV1Snapshot();
+    expect(alone.combats[0].written!.combatants).toHaveLength(64);
+    expect(JSON.stringify(alone)).not.toContain("states");
+    expect(alone.combats[0].combatants[0].life).toEqual({ hp: 7 });
   });
 });
 
@@ -470,6 +830,25 @@ describe("the « combats changed » nudge", () => {
     expect(nudged()).toBe(1);
     fire("updateToken", {}, { actorLink: true });
     expect(nudged()).toBe(1);
+  });
+
+  it("follows a creature's states, and who counts them down", () => {
+    setAgentReadsStates(true);
+    world("pf2e");
+    const parent = at("a").actor;
+    fire("createItem", { type: "condition", parent });
+    expect(nudged()).toBe(1);
+    fire("clientSettingChanged", "xdy-pf2e-workbench.autoReduceStunned", true);
+    expect(nudged()).toBe(1);
+    fire("updateSetting", { key: "xdy-pf2e-workbench.autoReduceStunned" });
+    expect(nudged()).toBe(1);
+    fire("createItem", { type: "weapon", parent });
+    fire("clientSettingChanged", "core.fontSize", 5);
+    expect(nudged()).toBe(0);
+    setAgentReadsStates(false);
+    fire("deleteItem", { type: "condition", parent });
+    fire("clientSettingChanged", "xdy-pf2e-workbench.autoReduceStunned", true);
+    expect(nudged()).toBe(0);
   });
 
   it("ignores a hero, a creature elsewhere, another change, and an older backend", () => {

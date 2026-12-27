@@ -516,6 +516,37 @@ function bounded<T>(items: T[], max: number, what: string): T[] {
   return items;
 }
 
+/** What the world's own modules lower or apply at a turn boundary. */
+export function readAutomation(): {
+  automation: Pf2eAutomationV1;
+  automationModules: string[];
+} {
+  const automation: Pf2eAutomationV1 = {
+    frightened: false,
+    stunned: false,
+    persistentDamage: false,
+  };
+  const automationModules: string[] = [];
+  for (const { module, settings } of AUTOMATIONS) {
+    if (gameModules()?.get(module)?.active !== true) continue;
+    automationModules.push(module);
+    for (const [key, setting] of Object.entries(settings) as Array<
+      [keyof Pf2eAutomationV1, string]
+    >)
+      if (safely(() => gameSettings()?.get(module, setting)) === true)
+        automation[key] = true;
+  }
+  return { automation, automationModules };
+}
+
+/** Whether a changed setting (`module.key`) may be one of theirs. */
+export function isAutomationSetting(key: unknown): boolean {
+  return (
+    typeof key === "string" &&
+    AUTOMATIONS.some(({ module }) => key.startsWith(`${module}.`))
+  );
+}
+
 /** The read of what Foundry holds beside the app's conditions. */
 export async function readStates(actor: ActorLike): Promise<Pf2eStatesV1> {
   const items = itemsOf(actor);
@@ -586,21 +617,7 @@ export async function readStates(actor: ActorLike): Promise<Pf2eStatesV1> {
       (combat.round ?? 0) > 0 &&
       contentsOf(combat.combatants).some((c) => c.actorId === actorId),
   );
-  const automation: Pf2eAutomationV1 = {
-    frightened: false,
-    stunned: false,
-    persistentDamage: false,
-  };
-  const automationModules: string[] = [];
-  for (const { module, settings } of AUTOMATIONS) {
-    if (gameModules()?.get(module)?.active !== true) continue;
-    automationModules.push(module);
-    for (const [key, setting] of Object.entries(settings) as Array<
-      [keyof Pf2eAutomationV1, string]
-    >)
-      if (safely(() => gameSettings()?.get(module, setting)) === true)
-        automation[key] = true;
-  }
+  const { automation, automationModules } = readAutomation();
   return {
     effects: bounded(effects, MAX_READ_EFFECTS, "effects"),
     persistent: bounded(persistent, MAX_READ_PERSISTENT, "persistent"),

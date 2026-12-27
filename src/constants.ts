@@ -171,6 +171,11 @@ export const CAP_COMBAT_SYNC_BASE = "combatSyncBaseV1";
  * a procedure name — it has no handler. */
 export const CAP_COMBAT_LIFE = "combatLifeV1";
 
+/** The same, on both sides, for each creature's states: `states`, the custom
+ * ones of a Pathfinder creature (`effects`), and `automation` in
+ * `combat.state.v1`. NOT a procedure name — it has no handler. */
+export const CAP_COMBAT_STATES = "combatStatesV1";
+
 /** Capability token advertised with `CAP_BINDING_TAKEOVER`: a `reclaim` on
  * `actor.resources.v1` takes the binding back and writes no value — the
  * reclaiming table then reads Foundry's current values. This build accepts a

@@ -3,6 +3,8 @@ import {
   writeFighter,
   type CombatFighterV1,
 } from "./combatLife.js";
+import { writeEffects, type CombatStatesV1 } from "./combatStates.js";
+import { parseCustomStates, type Pf2eCustomStateV1 } from "./pf2eStates.js";
 import { MODULE_ID } from "../constants.js";
 import {
   combatImplementation,
@@ -83,6 +85,11 @@ interface CombatantSyncV1 extends CombatFighterV1 {
   hidden: boolean;
   /** Adopt this existing, not yet keyed Combatant for the entry. */
   foundryCombatantId?: string;
+  /** The custom states a Pathfinder creature is to wear, whole; only when they
+   * are no longer those `effectsKey` marks here. */
+  effects?: Pf2eCustomStateV1[];
+  /** The app's own mark of them; absent: it wears none. */
+  effectsKey?: string;
 }
 
 export interface CombatSyncV1 {
@@ -114,7 +121,14 @@ export interface CombatValuesV1 {
 
 type CombatantValuesV1 = Pick<
   CombatantSyncV1,
-  "key" | "name" | "initiative" | "hidden" | "life" | "defeated"
+  | "key"
+  | "name"
+  | "initiative"
+  | "hidden"
+  | "life"
+  | "defeated"
+  | "states"
+  | "effectsKey"
 >;
 
 export interface CombatSyncResultV1 {
@@ -190,6 +204,11 @@ function nullable<T>(value: unknown, parse: (value: unknown) => T): T | null {
   return value === null || value === undefined ? null : parse(value);
 }
 
+const EFFECTS_KEY = /^[0-9a-f]{16}$/;
+
+/** The custom states one creature wears at most. */
+const MAX_EFFECTS = 4;
+
 function combatantValues(p: Dict, path: string): CombatantValuesV1 {
   if (typeof p.hidden !== "boolean")
     invalid(`${path}.hidden must be a boolean`);
@@ -208,6 +227,9 @@ function combatantValues(p: Dict, path: string): CombatantValuesV1 {
     hidden: p.hidden,
     // Present only when sent: an absent key keeps the digest as it was.
     ...fighterValues(p, path, invalid),
+    ...(p.effectsKey !== undefined && {
+      effectsKey: identifier(p.effectsKey, `${path}.effectsKey`, EFFECTS_KEY),
+    }),
   };
 }
 
@@ -222,6 +244,9 @@ function combatant(value: unknown, index: number): CombatantSyncV1 {
     "foundryCombatantId",
     "life",
     "defeated",
+    "states",
+    "effects",
+    "effectsKey",
   ]);
   const entry: CombatantSyncV1 = {
     ...combatantValues(p, path),
@@ -236,6 +261,11 @@ function combatant(value: unknown, index: number): CombatantSyncV1 {
       `${path}.foundryCombatantId`,
       documentId,
     );
+  if (p.effects !== undefined) {
+    entry.effects = parseCustomStates(p.effects, `${path}.effects`);
+    if (entry.effects.length > MAX_EFFECTS)
+      invalid(`${path}.effects holds more than ${MAX_EFFECTS} states`);
+  }
   return entry;
 }
 
@@ -272,6 +302,8 @@ function combatValues(value: unknown, path: string): CombatValuesV1 {
         "hidden",
         "life",
         "defeated",
+        "states",
+        "effectsKey",
       ]),
       at,
     );
@@ -310,19 +342,48 @@ export function writtenValues(combat: CombatLike): CombatValuesV1 | null {
   }
 }
 
+/** The states `combat`'s creatures did not take from the last request, by the
+ * app's key: an immunity, not asked again of Foundry, which tells the
+ * Gamemaster of each one. */
+function refusedStates(combat: CombatLike): Map<string, string[]> {
+  const flag = flagValue(combat, FLAG_KEYS.combatSync) as Dict | undefined;
+  const refused = new Map<string, string[]>();
+  if (!Array.isArray(flag?.refusedStates)) return refused;
+  for (const entry of flag.refusedStates) {
+    const at = String(entry).lastIndexOf(":");
+    const key = String(entry).slice(0, at);
+    refused.set(key, [
+      ...(refused.get(key) ?? []),
+      String(entry).slice(at + 1),
+    ]);
+  }
+  return refused;
+}
+
 /** What `req` asks Foundry to show, as `written` stores it. */
 function askedValues(req: CombatSyncV1): CombatValuesV1 {
   return {
     round: req.round,
     activeKey: req.activeKey,
     combatants: req.combatants.map(
-      ({ key, name, initiative, hidden, life, defeated }) => ({
+      ({
+        key,
+        name,
+        initiative,
+        hidden,
+        life,
+        defeated,
+        states,
+        effectsKey,
+      }) => ({
         key,
         name,
         initiative: initiative === null ? null : appInitiative(initiative),
         hidden,
         ...(life && { life }),
         ...(defeated !== undefined && { defeated }),
+        ...(states && { states }),
+        ...(effectsKey && { effectsKey }),
       }),
     ),
   };
@@ -754,14 +815,31 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
   const landedByKey = new Map(
     contentsOf(combat.combatants).map((c) => [keyOf(c), c]),
   );
+  const refusedBefore = refusedStates(combat);
+  const refusedNow: string[] = [];
+  // What each creature took of the states asked: an immune one has none.
+  const tookByKey = new Map<string, CombatStatesV1>();
   for (const entry of req.combatants) {
     const c = landedByKey.get(entry.key);
-    if (!c || (!entry.life && entry.defeated === undefined)) continue;
+    const carries = entry.life ?? entry.states ?? entry.defeated;
+    if (!c || (carries === undefined && !entry.effects)) continue;
     const last = writtenByKey.get(entry.key);
     const read = baseByKey.get(entry.key);
-    await writeFighter(combat, c, entry, (now, value, of) =>
-      foundryKeeps(now, value, of(last), of(read)),
+    const states = await writeFighter(
+      combat,
+      c,
+      entry,
+      (now, value, of) =>
+        foundryKeeps(now, value, last && of(last), read && of(read)),
+      new Set(refusedBefore.get(entry.key)),
     );
+    if (states) {
+      tookByKey.set(entry.key, states.took);
+      refusedNow.push(
+        ...states.refused.map((state) => `${entry.key}:${state}`),
+      );
+    }
+    if (entry.effects && c.actor) await writeEffects(c.actor, entry.effects);
   }
 
   // Foundry orders turns itself (initiative, then name, then id): the active
@@ -821,9 +899,12 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
         const known =
           baseByKey.get(c.key)?.hidden ?? writtenByKey.get(c.key)?.hidden;
         const held = byKey.get(c.key);
-        return held && isNameless(held) && known !== false
-          ? { ...c, hidden: true }
-          : c;
+        const states = tookByKey.get(c.key);
+        return {
+          ...c,
+          ...(states && { states }),
+          ...(held && isNameless(held) && known !== false && { hidden: true }),
+        };
       }),
   });
 
@@ -841,6 +922,7 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
     [`flags.${MODULE_ID}.${FLAG_KEYS.combatSync}`]: {
       ...result,
       combatId: req.combatId,
+      refusedStates: refusedNow,
       ...(at?.left
         ? {
             appliedRevision: req.sequence - at.left,
