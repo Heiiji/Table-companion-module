@@ -25,6 +25,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pathfinder 2e: a character brought back up from the companion app no longer stays prone when dying, unconscious and prone are taken away together.
 - The armor class and the initiative of a Fifth Edition character are now kept up to date for the companion app, as its maximum hit points already are. Fifth Edition computes them without storing them, so the app showed 0 for an imported character.
 
 ## [0.37.0] - 2026-12-23
