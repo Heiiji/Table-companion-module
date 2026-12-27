@@ -86,6 +86,43 @@ const CREATURES: Record<string, Record<string, Pools>> = {
   },
 };
 
+/** What it takes to touch a creature, as its system prepares it: its armor
+ * class, or a Knight creature's Défense and Réaction. Its conditions and
+ * effects are counted already. Only read: the app never writes it. */
+export interface CombatScoresV1 {
+  defense?: number;
+  reaction?: number;
+}
+
+const SCORES: Record<string, Record<keyof CombatScoresV1, string | null>> = {
+  dnd5e: { defense: "attributes.ac.value", reaction: null },
+  pf2e: { defense: "attributes.ac.value", reaction: null },
+  knight: { defense: "defense.value", reaction: "reaction.value" },
+};
+const MAX_SCORE = 1000;
+
+/** Whether the paired backend said it reads them (`CAP_COMBAT_SCORES`). */
+let readsScores = false;
+
+/** Recorded by the channel from each verified backend hello / hello.ack. */
+export function setAgentReadsScores(on: boolean): void {
+  readsScores = on;
+}
+
+export function agentReadsScores(): boolean {
+  return readsScores && agentReadsLife();
+}
+
+function scoresOf(actor: ActorLike): CombatScoresV1 | undefined {
+  const scores: CombatScoresV1 = {};
+  for (const [name, path] of Object.entries(SCORES[systemId()] ?? {})) {
+    const value = path === null ? undefined : finiteAt(actor.system, path);
+    if (value !== undefined)
+      scores[name as keyof CombatScoresV1] = Math.min(MAX_SCORE, whole(value));
+  }
+  return Object.keys(scores).length ? scores : undefined;
+}
+
 export function supportsCombatLife(): boolean {
   return systemId() in CREATURES;
 }
@@ -138,6 +175,7 @@ export function fighterState(c: CombatantLike): {
   defeated: boolean;
   states?: CombatStatesV1;
   lifeMax?: CombatLifeV1;
+  scores?: CombatScoresV1;
 } | null {
   const actor = c.actor;
   const pools = poolsOf(actor);
@@ -147,12 +185,14 @@ export function fighterState(c: CombatantLike): {
   // the Actor, its wounds would be every new token's.
   if (!c.token && !isLinked(c)) return null;
   const lifeMax = gauges(actor, pools, "max");
+  const scores = agentReadsScores() ? scoresOf(actor) : undefined;
   return {
     linked: isLinked(c),
     life,
     defeated: isDefeated(c),
     ...(agentReadsStates() && { states: creatureStates(actor) }),
     ...(lifeMax && { lifeMax }),
+    ...(scores && { scores }),
   };
 }
 

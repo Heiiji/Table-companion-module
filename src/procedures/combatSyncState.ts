@@ -11,9 +11,11 @@ import { isResponder } from "../setup/election.js";
 import { pairedAgentUserId } from "../setup/identity.js";
 import {
   agentReadsLife,
+  agentReadsScores,
   fighterState,
   isFighter,
   type CombatLifeV1,
+  type CombatScoresV1,
 } from "./combatLife.js";
 import { appFighters, appTurnAt } from "./combatGangs.js";
 import {
@@ -78,6 +80,8 @@ interface CombatantStateV1 {
   defeated?: boolean;
   states?: CombatStatesV1;
   lifeMax?: CombatLifeV1;
+  /** What it takes to touch it. */
+  scores?: CombatScoresV1;
 }
 
 interface CombatStateEntryV1 {
@@ -322,10 +326,11 @@ export function startCombatStateWatcher(channel: Channel): void {
     "deleteActiveEffect",
   ])
     hooks?.on(hook, (effect: unknown) => creature(parentOf(effect)));
-  // pf2e keeps its conditions as Items.
+  // pf2e keeps its conditions as Items; everywhere an armor is one.
   for (const hook of ["createItem", "updateItem", "deleteItem"])
     hooks?.on(hook, (item: unknown) => {
-      if (agentReadsStates() && isStateItem(item)) creature(parentOf(item));
+      if (agentReadsScores() || (agentReadsStates() && isStateItem(item)))
+        creature(parentOf(item));
     });
   // An automation switched on or off changes who counts a state down.
   hooks?.on("clientSettingChanged", (key: unknown) => {

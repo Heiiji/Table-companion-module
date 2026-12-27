@@ -12,7 +12,10 @@ import {
   startCombatStateWatcher,
   type CombatStateV1,
 } from "../src/procedures/combatSyncState.js";
-import { setAgentReadsLife } from "../src/procedures/combatLife.js";
+import {
+  setAgentReadsLife,
+  setAgentReadsScores,
+} from "../src/procedures/combatLife.js";
 import { setAgentReadsStates } from "../src/procedures/combatStates.js";
 import { MODULE_ID, SETTING_AGENT_USER } from "../src/constants.js";
 import type { Channel } from "../src/rpc/channel.js";
@@ -296,6 +299,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setAgentReadsLife(false);
+  setAgentReadsScores(false);
   setAgentReadsStates(false);
   setAgentReadsWritten(false);
   setAgentTakesPf2eCombat(false);
@@ -337,6 +341,54 @@ describe("a creature's life in combat.state.v1", () => {
     Object.assign(at("a").actor!, { prototypeToken: { actorLink: true } });
     expect(state().a).toMatchObject({ linked: true, life: { hp: 7 } });
   });
+
+  it.each([
+    [
+      "dnd5e",
+      "npc",
+      { attributes: { ...HP.attributes, ac: { value: 15.5 } } },
+      { defense: 15 },
+    ],
+    [
+      "pf2e",
+      "npc",
+      { attributes: { ...HP.attributes, ac: { value: 16 } } },
+      { defense: 16 },
+    ],
+    [
+      "knight",
+      "pnj",
+      {
+        sante: { value: 5, max: 5 },
+        defense: { value: 4 },
+        reaction: { value: 0 },
+      },
+      { defense: 4, reaction: 0 },
+    ],
+  ])(
+    "says what it takes to touch a creature of %s, that token's own, to a backend that reads it",
+    (system, type, values, scores) => {
+      world(system, type, values);
+      const said = () =>
+        combatStateV1Snapshot().combats[0].combatants.map((c) => c.scores);
+      expect(said()).toEqual([undefined, undefined, undefined]);
+      setAgentReadsScores(true);
+      expect(said()).toEqual([scores, scores, scores]);
+      const path =
+        system === "knight"
+          ? "system.defense.value"
+          : "system.attributes.ac.value";
+      at("b").actor!.own[path] = 12;
+      expect(said().map((s) => s?.defense)).toEqual([
+        scores.defense,
+        12,
+        scores.defense,
+      ]);
+      // Nothing prepared: nothing said, never 0.
+      at("a").actor!.own[path] = null;
+      expect(said()[0]?.defense).toBeUndefined();
+    },
+  );
 
   it("counts the status of the fallen, which a system sets without the combatant", () => {
     at("b").actor!.statuses.add("dead");
@@ -928,6 +980,17 @@ describe("the « combats changed » nudge", () => {
     setAgentReadsStates(false);
     fire("deleteItem", { type: "condition", parent });
     fire("clientSettingChanged", "xdy-pf2e-workbench.autoReduceStunned", true);
+    expect(nudged()).toBe(0);
+  });
+
+  it("follows what a creature wears, for a backend that reads its defense", () => {
+    const parent = at("a").actor;
+    fire("updateItem", { type: "equipment", parent });
+    expect(nudged()).toBe(0);
+    setAgentReadsScores(true);
+    fire("updateItem", { type: "equipment", parent });
+    expect(nudged()).toBe(1);
+    fire("updateItem", { type: "equipment", parent: { type: "npc" } });
     expect(nudged()).toBe(0);
   });
 

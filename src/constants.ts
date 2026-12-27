@@ -176,6 +176,11 @@ export const CAP_COMBAT_LIFE = "combatLifeV1";
  * `combat.state.v1`. NOT a procedure name — it has no handler. */
 export const CAP_COMBAT_STATES = "combatStatesV1";
 
+/** Said by a backend that reads each creature's defense in `combat.state.v1`
+ * (`scores`); an older one refuses the key. Nothing is written with it, so this
+ * build has nothing to advertise. */
+export const CAP_COMBAT_SCORES = "combatScoresV1";
+
 /** Capability token advertised with `CAP_BINDING_TAKEOVER`: a `reclaim` on
  * `actor.resources.v1` takes the binding back and writes no value — the
  * reclaiming table then reads Foundry's current values. This build accepts a

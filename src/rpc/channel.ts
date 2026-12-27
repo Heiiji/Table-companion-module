@@ -9,6 +9,7 @@ import {
   CAP_BINDING_RECLAIM,
   CAP_BINDING_TAKEOVER,
   CAP_COMBAT_LIFE,
+  CAP_COMBAT_SCORES,
   CAP_COMBAT_STATES,
   CAP_COMBAT_STATE_WRITTEN,
   CAP_COMBAT_SYNC_BASE,
@@ -44,6 +45,7 @@ import {
 } from "../procedures/combatSync.js";
 import {
   setAgentReadsLife,
+  setAgentReadsScores,
   supportsCombatLife,
 } from "../procedures/combatLife.js";
 import {
@@ -596,6 +598,7 @@ export class Channel {
       env.capabilities?.includes(CAP_COMBAT_STATE_WRITTEN) ?? false,
     );
     setAgentReadsLife(env.capabilities?.includes(CAP_COMBAT_LIFE) ?? false);
+    setAgentReadsScores(env.capabilities?.includes(CAP_COMBAT_SCORES) ?? false);
     setAgentReadsStates(env.capabilities?.includes(CAP_COMBAT_STATES) ?? false);
     // Told before the backend was heard: say again what this world offers.
     const takesPf2e = env.capabilities?.includes(CAP_COMBAT_SYNC_PF2E) ?? false;
