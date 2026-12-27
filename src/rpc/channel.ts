@@ -5,6 +5,7 @@ import {
   CAP_ACTOR_RESOURCES_WEAR,
   CAP_KNIGHT_ATTACK_ITEM_ID,
   CAP_KNIGHT_ATTACK_STYLES,
+  CAP_KNIGHT_NPC_ATTACK,
   CAP_KNIGHT_NPC_RESOURCES,
   CAP_BINDING_RECLAIM,
   CAP_BINDING_TAKEOVER,
@@ -321,6 +322,9 @@ export class Channel {
     // The attack's itemId rides the attack lane.
     if (caps.includes("knight.attack.v1")) caps.push(CAP_KNIGHT_ATTACK_ITEM_ID);
     if (caps.includes("knight.attack.v1")) caps.push(CAP_KNIGHT_ATTACK_STYLES);
+    // A creature's attack names its combatant by the key the combat lane wrote.
+    if (caps.includes("knight.attack.v1") && caps.includes("combat.sync.v1"))
+      caps.push(CAP_KNIGHT_NPC_ATTACK);
     // The base values ride the lanes that take them.
     if (WRITE_BASE_PROCEDURES.some((proc) => caps.includes(proc)))
       caps.push(CAP_WRITE_BASE);

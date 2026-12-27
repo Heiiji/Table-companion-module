@@ -7,6 +7,7 @@ import {
   FLAG_KEYS,
   actorCollection,
   assertKnightUpsertAuthority,
+  bindingId,
   contentsOf,
   docId,
   documentId,
@@ -32,6 +33,7 @@ import {
   type Player,
   type TokenObj,
 } from "./chatCards.js";
+import { combatantOf, fighterOf } from "./fighters.js";
 import {
   CHAT_HOOKS,
   KNIGHT_STAMP_MS,
@@ -94,6 +96,10 @@ const OPTIONAL_KEYS = [
   "secondaryAttackId",
   "dataStyle",
   "preciseCharacteristic",
+  // A creature's attack in a combat (`CAP_KNIGHT_NPC_ATTACK`).
+  "combatant",
+  "target",
+  "weaponName",
 ] as const;
 
 const ORIGINS = ["app", "player"] as const;
@@ -112,6 +118,12 @@ export interface KnightAttackV1 {
   secondaryAttackId?: string;
   dataStyle?: { type: "degats" | "violence"; value: number };
   preciseCharacteristic?: string;
+  /** The app's key of the combatant that attacks, and of the one it attacks.
+   * The world's Actor stays `actorId`; the Gamemasters alone read the card. */
+  combatant?: string;
+  target?: string;
+  /** The combatant's weapon by its name, when neither id finds it. */
+  weaponName?: string;
   label: string;
   dice: number;
   bonus: number[];
@@ -207,6 +219,8 @@ export function validateKnightAttackV1(payload: unknown): KnightAttackV1 {
       (p.style !== "akimbo" || p.secondaryEntryId === p.entryId))
   )
     invalid("Akimbo needs a different second weapon and its attack mode");
+  if (!("combatant" in p) && ("target" in p || "weaponName" in p))
+    invalid("target and weaponName need a combatant");
   return {
     eventId: identifier(p.eventId, "eventId", uuid),
     origin: oneOf(p.origin, "origin", ORIGINS),
@@ -264,6 +278,15 @@ export function validateKnightAttackV1(payload: unknown): KnightAttackV1 {
           ),
         }
       : {}),
+    ...("combatant" in p
+      ? { combatant: identifier(p.combatant, "combatant", bindingId) }
+      : {}),
+    ...("target" in p
+      ? { target: identifier(p.target, "target", bindingId) }
+      : {}),
+    ...("weaponName" in p
+      ? { weaponName: text(p.weaponName, "weaponName", 120, true) }
+      : {}),
     label: text(p.label, "label", 120, true),
     dice: integer(p.dice, "dice", 1, 60),
     bonus: list(p.bonus, "bonus", 10).map((b, i) =>
@@ -320,6 +343,35 @@ function onCanvas(ids: Iterable<string>): string[] {
   return [...new Set(ids)].filter((id) => !!layer?.get(id));
 }
 
+/** The Actor that attacks: the world's, or a combatant's own. A gang does not
+ * roll to hit. */
+function attacker(req: KnightAttackV1): ActorLike {
+  if (req.combatant === undefined) {
+    const actor = actorCollection().get(req.actorId);
+    if (!actor)
+      throw new RpcError("actor_not_found", `${PROCEDURE}: no such Actor`);
+    return actor;
+  }
+  const { actor } = fighterOf(PROCEDURE, req.combatant, req.actorId);
+  if (actor.type === "bande" || actor.type === "knight")
+    throw new RpcError(
+      "unsupported_runtime",
+      `${PROCEDURE}: combatant is for a creature that rolls to hit`,
+    );
+  return actor;
+}
+
+/** The one the combatant attacks, if the Gamemaster's canvas shows its token:
+ * the system reads its scores there. Never the Gamemaster's own target. */
+function combatTarget(key: string | undefined): {
+  ids: string[];
+  source: TargetSource;
+} {
+  const tokenId = key === undefined ? undefined : combatantOf(key)?.tokenId;
+  const ids = tokenId ? onCanvas([tokenId]) : [];
+  return { ids, source: ids.length ? "app" : "none" };
+}
+
 /** The first non-empty source wins: the PC's player, the app chip, the GM. */
 function resolveTargets(
   actor: ActorLike,
@@ -365,6 +417,16 @@ function effectActive(weapon: Weapon, name: string): boolean {
   if (!raw.some((e) => e.split(" ")[0] === name)) return false;
   const option = weapon.options?.find((o) => o.value === name);
   return !option || option.active === true;
+}
+
+/** The single weapon called `name`, whatever its case. */
+function onlyNamed<T>(weapons: T[], name: string | undefined): T | undefined {
+  const wanted = name?.trim().toLowerCase();
+  const named = weapons.filter(
+    (w) =>
+      wanted && (w as { name?: string }).name?.trim().toLowerCase() === wanted,
+  );
+  return named.length === 1 ? named[0] : undefined;
 }
 
 function gmTargetIds(): string[] {
@@ -505,15 +567,15 @@ async function attack(req: KnightAttackV1): Promise<KnightAttackResultV1> {
   );
   if (joined) return joined;
 
-  const actor = actorCollection().get(req.actorId);
-  if (!actor)
-    throw new RpcError("actor_not_found", `${PROCEDURE}: no such Actor`);
+  const actor = attacker(req);
   // The app's own weapon (flagged with its row id), else the Foundry-born
-  // weapon the app names by Item id; never by name.
+  // weapon the app names by Item id. By name for a creature alone, which the
+  // app may know from its bestiary, and only when one weapon has it.
   const weapons = contentsOf(actor.items).filter((i) => i.type === "arme");
   const item =
     weapons.find((i) => flagValue(i, FLAG_KEYS.entryId) === req.entryId) ??
-    (req.itemId ? weapons.find((i) => docId(i) === req.itemId) : undefined);
+    (req.itemId ? weapons.find((i) => docId(i) === req.itemId) : undefined) ??
+    onlyNamed(weapons, req.weaponName);
   if (!item)
     throw new RpcError(
       "weapon_not_found",
@@ -608,16 +670,31 @@ async function attack(req: KnightAttackV1): Promise<KnightAttackResultV1> {
       "weapon_unsupported",
       `${PROCEDURE}: a barrage weapon has no attack roll`,
     );
-  const { ids, source } = resolveTargets(actor, req.targetActorIds);
-  const author = cardAuthor(actor, req.visibility, req.origin === "player");
+  // Only the system's dialog looks at the magazine, never its roller.
+  if (
+    req.combatant !== undefined &&
+    effectActive(weapon, "chargeur") &&
+    (item.system as { hasMunition?: unknown } | undefined)?.hasMunition ===
+      false
+  )
+    throw new RpcError(
+      "magazine_empty",
+      `${PROCEDURE}: the weapon's magazine is empty`,
+    );
+  const { ids, source } =
+    req.combatant === undefined
+      ? resolveTargets(actor, req.targetActorIds)
+      : combatTarget(req.target);
+  const visibility = req.combatant === undefined ? req.visibility : "gm";
+  const author = cardAuthor(actor, visibility, req.origin === "player");
   const authorId = author?.id ?? foundryGame()?.user?.id ?? "";
-  const { whisper, blind } = visibilityOf(req.visibility, authorId);
+  const { whisper, blind } = visibilityOf(visibility, authorId);
 
   const disarm = armStamp(req.actorId, req.dice, {
     ...(author?.id ? { author: author.id } : {}),
     whisper,
     blind,
-    ...stampFlags(req.eventId, req.origin, ATTACK_LANE),
+    ...stampFlags(req.eventId, req.origin, ATTACK_LANE, req.combatant),
   });
 
   // Cadence weapons read the GM's own targets: lend them for the roll.

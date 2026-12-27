@@ -141,8 +141,16 @@ export function stampFlags(
   eventId: string,
   origin: string,
   lane: string,
+  combatant?: string,
 ): Dict {
-  return { [`flags.${MODULE_ID}`]: { eventId, origin, lane } };
+  return {
+    [`flags.${MODULE_ID}`]: {
+      eventId,
+      origin,
+      lane,
+      ...(combatant !== undefined && { combatant }),
+    },
+  };
 }
 
 /** Store `result` on the card under `flagKey`; a failed write is logged. */

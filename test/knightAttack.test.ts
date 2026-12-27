@@ -1178,3 +1178,150 @@ describe("knight.attack.v1 registration", () => {
     expect(registry.unsupported()["knight.attack.v1"]).toMatch(/3\.58\.33/);
   });
 });
+
+describe("a creature's attack in a combat", () => {
+  const [ONE, TWO, ANNA] = [1, 2, 3].map(
+    (n) => `00000000-0000-4000-8000-00000000000${n}`,
+  );
+  const CREATURE = "creatureActor001";
+  let magazine: boolean | undefined;
+
+  /** Two creatures of one Actor, and the knight they fight. */
+  function combat(type = "creature"): void {
+    const weapon = (id: string, name: string, who: string) => ({
+      id,
+      name,
+      type: "arme",
+      system: {
+        type: "contact",
+        who,
+        get hasMunition() {
+          return magazine;
+        },
+      },
+      flags: {},
+    });
+    const creature = (who: string) => ({
+      id: CREATURE,
+      type,
+      name: who,
+      items: {
+        contents: [
+          weapon("clawItem00000001", "Griffes", who),
+          weapon("biteItem00000001", "Morsure", who),
+          weapon("biteItem00000002", "Morsure", who),
+        ],
+      },
+    });
+    const fighter = (key: string, tokenId: string, actor: Dict) => ({
+      id: `c-${tokenId}`,
+      tokenId,
+      actor,
+      flags: { [MODULE_ID]: { key } },
+    });
+    world.combats = {
+      contents: [
+        {
+          combatants: {
+            contents: [
+              fighter(ONE, "tokenOne", creature("one")),
+              fighter(TWO, "tokenTwo", creature("two")),
+              fighter(ANNA, NOCTE_TOKEN, { id: PC, type: "knight" }),
+            ],
+          },
+        },
+      ],
+    };
+  }
+  const attack = (over: Dict = {}) =>
+    knightAttackV1(
+      payload({
+        actorId: CREATURE,
+        combatant: TWO,
+        target: ANNA,
+        weaponName: "griffes",
+        targetActorIds: [],
+        ...over,
+      }),
+      {} as never,
+    ) as Promise<Dict>;
+  const cards = () => world.messages.contents as Message[];
+
+  beforeEach(() => {
+    magazine = undefined;
+    combat();
+    world.user.targets = new Set([token(GARDE_TOKEN, null)]);
+  });
+
+  it("is rolled by that combatant, at the target the app names, for the Gamemasters alone", async () => {
+    const result = await attack();
+    expect(result).toMatchObject({ targetSource: "app", total: 7 });
+    expect(result.targets).toHaveLength(1);
+    const [{ data }] = rollCalls;
+    expect(data.targets).toEqual([{ id: NOCTE_TOKEN }]);
+    expect(data).toMatchObject({ dices: "7D6", bonus: [3] });
+    // The request said public.
+    expect(cards()[0].whisper).toEqual([GM, COMPANION]);
+    expect(cards()[0].author).toBeUndefined();
+    expect(cards()[0].flags[MODULE_ID]).toMatchObject({ combatant: TWO });
+  });
+
+  it.each([
+    ["nobody named", undefined],
+    ["a target the canvas does not show", ONE],
+  ])(
+    "is judged by nobody with %s, never the Gamemaster's target",
+    async (_, target) => {
+      const sent = payload({
+        actorId: CREATURE,
+        combatant: TWO,
+        weaponName: "Griffes",
+        targetActorIds: [NOCTE],
+        ...(target && { target }),
+      });
+      scenario.targets = [];
+      const result = (await knightAttackV1(sent, {} as never)) as Dict;
+      expect(rollCalls[0].data.targets).toEqual([]);
+      expect(result).toMatchObject({ targetSource: "none", targets: [] });
+    },
+  );
+
+  it("finds its weapon by its item, else by a name one weapon has", async () => {
+    await attack({ itemId: "biteItem00000002", weaponName: "Morsure" });
+    expect(rollCalls).toHaveLength(1);
+    const refused = await rejection(
+      attack({ eventId: ENTRY, weaponName: "Morsure" }),
+    );
+    expect(refused.code).toBe("weapon_not_found");
+    const none = await rejection(
+      attack({ eventId: ENTRY, weaponName: "Queue" }),
+    );
+    expect(none.code).toBe("weapon_not_found");
+  });
+
+  it("refuses before the dice a gang, a knight, another creature and an empty magazine", async () => {
+    const code = async (over: Dict) => (await rejection(attack(over))).code;
+    expect(await code({ combatant: "gone" })).toBe("combatant_not_found");
+    expect(await code({ combatant: ANNA })).toBe("combatant_not_found");
+    expect(await code({ combatant: ANNA, actorId: PC })).toBe(
+      "unsupported_runtime",
+    );
+    scenario.weaponRaw = ["chargeur 3"];
+    magazine = false;
+    expect(await code({})).toBe("magazine_empty");
+    combat("bande");
+    expect(await code({})).toBe("unsupported_runtime");
+    expect(rollCalls).toHaveLength(0);
+    combat();
+    magazine = true;
+    await attack();
+    expect(rollCalls).toHaveLength(1);
+  });
+
+  it("takes the three keys for a combatant alone", () => {
+    for (const over of [{ target: ANNA }, { weaponName: "Griffes" }])
+      expect(() => validateKnightAttackV1(payload(over))).toThrow(
+        /need a combatant/,
+      );
+  });
+});

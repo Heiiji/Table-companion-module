@@ -21,6 +21,7 @@ import {
   stampedCard,
   type CardMessage,
 } from "./chatCards.js";
+import { fighterOf } from "./fighters.js";
 import {
   ATTACK_LANE,
   knightFlags,
@@ -197,7 +198,12 @@ async function followup(
     if (!result) throw unknownOutcome();
     return { ...result, alreadyRolled: true };
   }
-  const actor = actorCollection().get(req.actorId);
+  // A creature's attack: its token's own Actor, as for the attack.
+  const combatant = laneFlags(source)?.combatant;
+  const actor =
+    typeof combatant === "string"
+      ? fighterOf(PROCEDURE, combatant, req.actorId).actor
+      : actorCollection().get(req.actorId);
   const Roller = rollerClass();
   if (!actor || !Roller)
     throw refused("The actor or Knight damage roller is unavailable");

@@ -220,6 +220,13 @@ export const CAP_KNIGHT_ATTACK_ITEM_ID = "knightAttackItemIdV1";
 /** Accepts a second bound weapon for an Akimbo attack; not a procedure. */
 export const CAP_KNIGHT_ATTACK_STYLES = "knightAttackStylesV1";
 
+/** Capability token advertised alongside `knight.attack.v1` and
+ * `combat.sync.v1`: this build accepts the optional `combatant`, `target` and
+ * `weaponName` on that procedure (a creature's attack, from its own token, for
+ * the Gamemasters alone) and rolls its damage and violence from it. NOT a
+ * procedure name — it has no handler. */
+export const CAP_KNIGHT_NPC_ATTACK = "knightNpcAttackV1";
+
 /** Capability token advertised with any lane that takes the optional `base`
  * compare-and-set values (`actor.resources.v1`, `actor.upsert.v1`,
  * `npc.upsert.v1`, `dnd5e.resources.v1`, `pf2e.resources.v1`): apps send a

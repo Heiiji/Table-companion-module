@@ -59,7 +59,12 @@ class Roller {
     return this.post("violence", data);
   }
   async post(kind: string, data: Dict) {
-    calls.push({ kind, data, weapon: this.data.weapon });
+    calls.push({
+      kind,
+      data,
+      weapon: this.data.weapon,
+      roller: this.actor.name,
+    });
     const post = () => {
       const msg: Dict = {
         id: "message000000001",
@@ -347,5 +352,49 @@ describe("Knight follow-up", () => {
     await expect(
       knightFollowupV1(payload(), {} as never),
     ).rejects.toMatchObject({ code: "permission_denied" });
+  });
+});
+
+describe("the damage of a creature's attack", () => {
+  const key = "00000000-0000-4000-8000-000000000002";
+
+  it("is that combatant's own, never the world Actor's", async () => {
+    source.flags[MODULE_ID].combatant = key;
+    world.combats = {
+      contents: [
+        {
+          combatants: {
+            contents: [
+              {
+                actor: { id: actorId, name: "that token" },
+                flags: { [MODULE_ID]: { key } },
+              },
+            ],
+          },
+        },
+      ],
+    };
+    for (const kind of ["damage", "violence"])
+      await knightFollowupV1(
+        payload({
+          kind,
+          eventId: eventId.replace("0b7d", kind === "damage" ? "1b7d" : "2b7d"),
+        }),
+        {} as never,
+      );
+    expect(
+      calls.map((c) => [c.kind, c.roller, c.data.flags.actor.name]),
+    ).toEqual([
+      ["damage", "that token", "that token"],
+      ["violence", "that token", "that token"],
+    ]);
+  });
+
+  it("is refused before the dice once it left the combat", async () => {
+    source.flags[MODULE_ID].combatant = key;
+    await expect(
+      knightFollowupV1(payload(), {} as never),
+    ).rejects.toMatchObject({ code: "combatant_not_found" });
+    expect(calls).toHaveLength(0);
   });
 });
