@@ -663,6 +663,32 @@ describe("pf2e.resources.v1 conditions", () => {
     ]);
   });
 
+  it("removes what a condition of the same request was holding, once it lets go", async () => {
+    // pf2e: dying takes unconscious away with it, and leaves prone behind.
+    const by = (id: string) => ({ flags: { pf2e: { grantedBy: { id } } } });
+    const dying = condition("dying", 1);
+    const unconscious = condition("unconscious", null, by(dying._id));
+    const prone = condition("prone", null, by(unconscious._id));
+    const blinded = condition("blinded", null, by("featAAAAAAAAAAAA"));
+    const actor = fakeCharacter([dying, unconscious, prone, blinded]);
+    const remove = actor.deleteEmbeddedDocuments.getMockImplementation()!;
+    actor.deleteEmbeddedDocuments.mockImplementation(async (type, ids) => {
+      if (ids.includes(dying._id)) {
+        prone.flags = {};
+        ids = [...ids, unconscious._id];
+      }
+      return remove(type, ids);
+    });
+    const none = { blinded: 0, dying: 0, prone: 0, unconscious: 0 };
+    const result = await run(actor, request({ hp: 20, conditions: none }));
+    expect(held(actor)).toEqual(["blinded:null"]);
+    expect(result.warnings).toEqual(["condition_locked:blinded"]);
+    // Sent again as it is: nothing left to let go, nothing written.
+    const writes = actor.update.mock.calls.length;
+    await run(actor, request({ sequence: 4, hp: 20, conditions: none }));
+    expect(actor.update).toHaveBeenCalledTimes(writes);
+  });
+
   it("warns when pf2e refuses a condition (immunity), and does not re-send it", async () => {
     const actor = fakeCharacter([], { immune: ["frightened"] });
     const first = await run(

@@ -722,6 +722,7 @@ export function conditionWrites(
   pending: { hpLoss: number },
 ): Write[] {
   const writes: Write[] = [];
+  const locked: string[] = [];
   // Read again at each write: an earlier write of the same request (doomed
   // before dying) moves the prepared max.
   const capped = (slug: string, value: number, shift = 0) => {
@@ -746,7 +747,8 @@ export function conditionWrites(
     if (free.length === 0) {
       if (held.length > 0) {
         // Only locked or granted instances: never duplicated, never removed.
-        warnings.push(`condition_locked:${slug}`);
+        if (value === 0) locked.push(slug);
+        else warnings.push(`condition_locked:${slug}`);
         continue;
       }
       if (value === 0) continue;
@@ -789,6 +791,17 @@ export function conditionWrites(
         );
       });
   }
+  // What this request removes may let go of what it granted (dying holds
+  // unconscious, which holds prone): read again last. With nothing else to
+  // write, nothing can be let go, and a re-send stays without a write.
+  const letGo = (slug: string) => async () => {
+    const held = conditionsOf(actor, slug);
+    const free = held.filter(isFree).map(docId);
+    if (free.length > 0) await actor.deleteEmbeddedDocuments!("Item", free);
+    else if (held.length > 0) warnings.push(`condition_locked:${slug}`);
+  };
+  if (writes.length > 0) writes.push(...locked.map(letGo));
+  else warnings.push(...locked.map((slug) => `condition_locked:${slug}`));
   return writes;
 }
 
