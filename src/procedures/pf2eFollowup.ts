@@ -1,5 +1,10 @@
 import { MODULE_ID, REQUEST_TIMEOUT_MS } from "../constants.js";
-import { foundryGame, foundryHooks, type Dict } from "../foundry/runtime.js";
+import {
+  documentAt,
+  foundryGame,
+  foundryHooks,
+  type Dict,
+} from "../foundry/runtime.js";
 import { RpcError } from "../rpc/errors.js";
 import type { Procedure } from "../rpc/registry.js";
 import {
@@ -25,6 +30,7 @@ import {
   CHECK_LANE,
   skipDamageDialogEvent,
   supportsPf2eCheckV1Runtime,
+  withoutGmTargets,
   type Pf2eCheckResultV1,
 } from "./pf2eCheck.js";
 import {
@@ -216,11 +222,20 @@ function planFor(req: Pf2eFollowupV1, source: SourceMessage): Plan {
       const roll = critical ? strike.critical : strike.damage;
       if (typeof roll !== "function")
         throw refused("pf2e offers no such damage for the Strike");
-      return () =>
+      const context = contextOf(source);
+      const run = (target = {}) =>
         roll.call(strike, {
-          checkContext: contextOf(source),
+          checkContext: context,
           event: skipDamageDialogEvent(),
+          ...target,
         });
+      if (typeof laneFlags(source)?.combatant !== "string") return run;
+      // A creature hurts the one it struck, never the Gamemaster's target.
+      const uuid = dictAt(context.target, "token");
+      const document = typeof uuid === "string" ? documentAt(uuid) : null;
+      return document
+        ? () => run({ target: { document } })
+        : () => withoutGmTargets(run);
     }
     const origin = dictAt(source.flags?.pf2e, "origin");
     if (!critical && dictAt(origin, "type") === "spell")
@@ -344,7 +359,10 @@ async function followup(req: Pf2eFollowupV1): Promise<Pf2eFollowupResultV1> {
       if (
         hookId === undefined ||
         contextOf(doc).type !== "damage-roll" ||
-        doc.speaker?.actor !== req.actorId
+        doc.speaker?.actor !== req.actorId ||
+        // One goblin of four: its token's card alone.
+        (laneFlags(source)?.combatant !== undefined &&
+          doc.speaker?.token !== source.speaker?.token)
       )
         return;
       disarm();

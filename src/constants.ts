@@ -255,6 +255,14 @@ export const CAP_PF2E_DRAFT_PROMPT_SAFE = "pf2eDraftPromptSafeV1";
  * an older build refuses the keys. NOT a procedure name — it has no handler. */
 export const CAP_PF2E_STATES = "pf2eStatesV1";
 
+/** Capability token advertised alongside `pf2e.check.v1` and `combat.sync.v1`:
+ * this build accepts the optional `combatant` and `target` on a Strike (the
+ * app's keys of the combatants) and rolls a creature's, on a card the
+ * Gamemasters alone read. Apps send them only when the world advertises it,
+ * since an older build refuses the keys. NOT a procedure name — it has no
+ * handler. */
+export const CAP_PF2E_NPC_STRIKE = "pf2eNpcStrikeV1";
+
 /** The lanes that take `base` (the `CAP_WRITE_BASE` token rides them). */
 export const WRITE_BASE_PROCEDURES = [
   "actor.resources.v1",

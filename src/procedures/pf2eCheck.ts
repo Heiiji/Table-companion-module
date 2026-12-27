@@ -11,6 +11,7 @@ import {
   PF2E_RESOURCES_REQUIREMENT,
   actorCollection,
   assertLaneAuthority,
+  bindingId,
   contentsOf,
   docId,
   documentId,
@@ -35,6 +36,8 @@ import {
   type TokenObj,
 } from "./chatCards.js";
 
+import { npcStrike } from "./pf2eNpcStrike.js";
+
 /**
  * `pf2e.check.v1`: a check the app started — a statistic check (Perception,
  * a save, a skill or a lore), a Strike at a multiple-attack-penalty step, or a
@@ -44,7 +47,8 @@ import {
  * (`createMessage: false`), stamped with the request's `eventId` and its
  * result, then created once: a retry answers the stamped result with
  * `alreadyRolled: true` and never rolls again. Dialogs never open; no
- * ammunition is spent.
+ * ammunition is spent. A creature's Strike in a combat (`combatant`) goes
+ * another way, `pf2eNpcStrike.ts`.
  *
  * Source-derived (pf2e 8.6.1, members identical in 8.5.1), never confirmed
  * against a live world: `actor.getStatistic` (`actor/base.ts`),
@@ -75,6 +79,8 @@ const PAYLOAD_KEYS = [
   "targetActorIds",
   "visibility",
 ] as const;
+/** Sent only to a build that advertises `CAP_PF2E_NPC_STRIKE`, but the first. */
+const OPTIONAL_KEYS = ["dcVisible", "combatant", "target"] as const;
 
 const ORIGINS = ["app", "player"] as const;
 const KINDS = ["statistic", "strike", "spellAttack"] as const;
@@ -110,6 +116,10 @@ export interface Pf2eCheckV1 {
   /** Optional: `false` hides the request's DC from players on Foundry's card
    * (pf2e's `dc.visible`). Absent when the request did not send it. */
   dcVisible?: boolean;
+  /** Optional, for a creature's Strike: the app's key of the combatant that
+   * strikes, and of the one it strikes. The world's Actor stays `actorId`. */
+  combatant?: string;
+  target?: string;
 }
 
 export interface Pf2eCheckResultV1 {
@@ -192,11 +202,11 @@ interface Token extends TokenObj {
 
 // ------------------------------------------------------------- validation
 
-/** The strict payload: every key required (but the optional `dcVisible`),
+/** The strict payload: every key required (but the `OPTIONAL_KEYS`),
  * unknown keys refused, and the one identity block its `kind` names (the
  * other two null). */
 export function validatePf2eCheckV1(payload: unknown): Pf2eCheckV1 {
-  const p = record(payload, "payload", [...PAYLOAD_KEYS, "dcVisible"]);
+  const p = record(payload, "payload", [...PAYLOAD_KEYS, ...OPTIONAL_KEYS]);
   for (const key of PAYLOAD_KEYS)
     if (!(key in p)) invalid(`payload.${key} is required`);
   const kind = oneOf(p.kind, "kind", KINDS);
@@ -217,6 +227,9 @@ export function validatePf2eCheckV1(payload: unknown): Pf2eCheckV1 {
     if (p.dcVisible === false && p.dc === null)
       invalid("dcVisible false needs a dc");
   }
+  if ("combatant" in p && kind !== "strike")
+    invalid("combatant is for a strike");
+  if ("target" in p && !("combatant" in p)) invalid("target needs a combatant");
   return {
     eventId: identifier(p.eventId, "eventId", uuid),
     origin: oneOf(p.origin, "origin", ORIGINS),
@@ -241,6 +254,12 @@ export function validatePf2eCheckV1(payload: unknown): Pf2eCheckV1 {
     ),
     visibility: oneOf(p.visibility, "visibility", VISIBILITIES),
     ...("dcVisible" in p ? { dcVisible: p.dcVisible as boolean } : {}),
+    ...("combatant" in p
+      ? { combatant: identifier(p.combatant, "combatant", bindingId) }
+      : {}),
+    ...("target" in p
+      ? { target: identifier(p.target, "target", bindingId) }
+      : {}),
   };
 }
 
@@ -324,7 +343,7 @@ let hidden: { targets: unknown; rolls: number } | null = null;
  * the Gamemaster's selection is unchanged after the call. Overlapping rolls
  * share one swap.
  */
-async function withoutGmTargets<T>(roll: () => Promise<T>): Promise<T> {
+export async function withoutGmTargets<T>(roll: () => Promise<T>): Promise<T> {
   const user = foundryGame()?.user as { targets?: unknown } | undefined;
   if (!user) return roll();
   if (!hidden) {
@@ -344,10 +363,38 @@ async function withoutGmTargets<T>(roll: () => Promise<T>): Promise<T> {
 
 /** The request's DC as pf2e takes it; a hidden one shows the Gamemaster
  * alone the DC and the margin on the card. */
-const dcOf = (req: Pf2eCheckV1) =>
+export const dcOf = (req: Pf2eCheckV1) =>
   req.dc === null
     ? null
     : { value: req.dc, ...(req.dcVisible === false ? { visible: false } : {}) };
+
+/** The Strike a request names, and its roll at that step of the multiple
+ * attack penalty: a creature's Strike without one has a single step. */
+export function strikeOf(
+  actor: ActorLike,
+  req: Pf2eCheckV1,
+): { strike: Dict; roll: RollFn } {
+  const { itemId, slug } = req.strike!;
+  const actions = dictAt(actor.system, "actions");
+  const strike = (Array.isArray(actions) ? actions : []).find(
+    (s) =>
+      dictAt(s, "type") === "strike" &&
+      dictAt(s, "visible") !== false &&
+      docId(dictAt(s, "item") as { id?: string }) === itemId &&
+      dictAt(s, "slug") === slug,
+  ) as Dict | undefined;
+  const variants = (strike?.variants ?? []) as unknown[];
+  const roll = dictAt(
+    variants[Math.min(req.mapIncreases, variants.length - 1)],
+    "roll",
+  );
+  if (!strike || typeof roll !== "function")
+    throw new RpcError(
+      "strike_not_found",
+      `${PROCEDURE}: the Actor has no such strike`,
+    );
+  return { strike, roll: roll as RollFn };
+}
 
 /** The pf2e call this request names, ready to roll with a callback. */
 function rollerFor(
@@ -383,33 +430,16 @@ function rollerFor(
   }
 
   if (req.kind === "strike") {
-    const { itemId, slug } = req.strike!;
-    const actions = dictAt(actor.system, "actions");
-    const strike = (Array.isArray(actions) ? actions : []).find(
-      (s) =>
-        dictAt(s, "type") === "strike" &&
-        dictAt(s, "visible") !== false &&
-        docId(dictAt(s, "item") as { id?: string }) === itemId &&
-        dictAt(s, "slug") === slug,
-    );
-    const variant = (dictAt(strike, "variants") as unknown[] | undefined)?.[
-      req.mapIncreases
-    ];
-    const roll = dictAt(variant, "roll");
-    if (typeof roll !== "function")
-      throw new RpcError(
-        "strike_not_found",
-        `${PROCEDURE}: the Actor has no such strike`,
-      );
+    const { roll } = strikeOf(actor, req);
     // pf2e's NPC strike (`actor/helpers.ts`) does not hand its callback to
-    // `Check.roll`, so its unposted card never reaches this lane.
+    // `Check.roll`: only a combatant's is rolled (`pf2eNpcStrike.ts`).
     if (actor.type !== "character")
       throw new RpcError(
         "unsupported_runtime",
         `${PROCEDURE}: pf2e does not return the unposted card of a ${actor.type ?? "non-character"} strike`,
       );
     return run((callback) =>
-      (roll as RollFn)({
+      roll({
         ...common,
         dc: dcOf(req),
         consumeAmmo: false,
@@ -492,7 +522,7 @@ function resultsShown(): boolean {
   }
 }
 
-function refused(why: string): RpcError {
+export function refused(why: string): RpcError {
   return new RpcError("roll_refused", `${PROCEDURE}: ${why}`);
 }
 
@@ -549,7 +579,8 @@ export function checkResult(
     context,
     messageId,
     req.dc !== null ? "dc" : target ? "target" : null,
-    secretMode(context) ?? req.visibility,
+    // A creature's card is the Gamemasters', never a blind roll of theirs.
+    req.combatant ? "gm" : (secretMode(context) ?? req.visibility),
   );
 }
 
@@ -604,6 +635,6 @@ export const pf2eCheckV1: Procedure = (payload) => {
     CHECK_LANE,
     req.eventId,
     replayed(CHECK_LANE, req.eventId),
-    () => check(req),
+    () => (req.combatant ? npcStrike(req) : check(req)),
   );
 };

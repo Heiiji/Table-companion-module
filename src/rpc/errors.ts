@@ -47,6 +47,8 @@ export type RpcErrorCode =
   // Pathfinder 2e checks and cards run by Foundry.
   | "statistic_not_found"
   | "strike_not_found"
+  | "combatant_not_found"
+  | "target_out_of_range"
   | "spell_not_found"
   | "item_not_found"
   | "roll_refused"

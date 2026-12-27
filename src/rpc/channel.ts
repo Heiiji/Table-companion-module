@@ -20,6 +20,7 @@ import {
   WRITE_BASE_PROCEDURES,
   CAP_DND5E_RULES_MODERN,
   CAP_PF2E_DRAFT_PROMPT_SAFE,
+  CAP_PF2E_NPC_STRIKE,
   CAP_PF2E_NPC_WRITES,
   CAP_PF2E_STATES,
   CAP_PF2E_SHEET_WRITES,
@@ -346,6 +347,9 @@ export class Channel {
     )
       caps.push(CAP_PF2E_STATES);
     if (caps.includes("pf2e.card.v1")) caps.push(CONSUMABLE_USE_CAPABILITY);
+    // A creature's Strike names its combatant by the key the combat lane wrote.
+    if (caps.includes("pf2e.check.v1") && caps.includes("combat.sync.v1"))
+      caps.push(CAP_PF2E_NPC_STRIKE);
     // The prompt-safe draft rides the draft lane.
     if (caps.includes("pf2e.actor.upsert.v1"))
       caps.push(CAP_PF2E_DRAFT_PROMPT_SAFE);

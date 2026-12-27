@@ -22,7 +22,7 @@ export interface CardMessage {
   rolls?: unknown[];
   content?: string;
   flavor?: string;
-  speaker?: { actor?: string | null };
+  speaker?: { actor?: string | null; token?: string | null };
   getFlag?(namespace: string, key: string): unknown;
   setFlag?(namespace: string, key: string, value: unknown): Promise<unknown>;
   updateSource?(changes: Dict): unknown;

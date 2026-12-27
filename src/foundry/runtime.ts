@@ -283,6 +283,8 @@ export interface TokenLike {
   _id?: string;
   actorId?: string | null;
   actorLink?: boolean;
+  /** Its scene. */
+  parent?: { id?: string } | null;
 }
 
 /** A Scene, as far as finding an actor's token on it. */
@@ -397,6 +399,7 @@ interface FoundryGlobals {
   Combat?: { implementation?: CombatFactoryLike };
   ChatMessage?: { implementation?: ChatMessageFactoryLike };
   Hooks?: HooksLike;
+  fromUuidSync?(uuid: string, options?: { strict?: boolean }): unknown;
   ui?: { notifications?: NotificationsLike };
   foundry?: {
     /** Foundry 14+: update operators (`ForcedDeletion` replaces `-=key`,
@@ -520,6 +523,11 @@ export function dnd5eRulesVersion(): string {
 
 export function gameSocket(): SocketLike | undefined {
   return foundryGame()?.socket;
+}
+
+/** The document at `uuid`, if this browser holds it. */
+export function documentAt(uuid: string): unknown {
+  return globals().fromUuidSync?.(uuid, { strict: false }) ?? null;
 }
 
 export function pf2eConditionManager(): Pf2eConditionManagerLike | undefined {
