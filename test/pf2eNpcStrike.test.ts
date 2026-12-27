@@ -68,7 +68,7 @@ const goblinOf = (token: string): Dict | undefined =>
 
 /** `name` stands for the token's own state: which goblin strikes. */
 function goblin(name: string, token: string): Dict {
-  const card = (type: string, params: Dict, context: Dict, roll: Dict) =>
+  const card = (type: string, context: Dict, roll: Dict) =>
     create({
       author: GM,
       whisper: [], // the Gamemaster's own chat mode: public
@@ -91,7 +91,6 @@ function goblin(name: string, token: string): Dict {
     const dc = params.dc ?? (target ? { slug: "ac", value: 18 } : null);
     await card(
       "attack-roll",
-      params,
       {
         options: ["self:action:slug:strike", ...params.options],
         messageMode: "public",
@@ -115,7 +114,7 @@ function goblin(name: string, token: string): Dict {
       dice: [{ faces: 6, results: [{ result: 3, active: true }] }],
       kinds: ["damage"],
     };
-    await card("damage-roll", params, {}, roll);
+    await card("damage-roll", {}, roll);
     return roll;
   };
   return {

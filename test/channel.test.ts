@@ -32,6 +32,7 @@ import {
   CAP_KNIGHT_STATES,
   CAP_WRITE_BASE,
   CAP_DND5E_RULES_MODERN,
+  CAP_PF2E_NPC_STRIKE,
   CAP_PF2E_NPC_WRITES,
   CAP_PF2E_STATES,
   CAP_PF2E_DRAFT_PROMPT_SAFE,
@@ -1415,10 +1416,11 @@ describe("Channel response signing", () => {
 
   it("advertises the Pathfinder 2e sheet-writes token with its lane, where pf2e has the currency APIs", async () => {
     const { signer } = await ModuleResponseSigner.generate();
-    const capsOn = (system: string, actors: unknown[]) => {
+    const capsOn = (system: string, actors: unknown[], more = {}) => {
       stubGame({ pinned: agentPubB64, responder: true });
       vi.stubGlobal("game", {
         ...(globalThis as unknown as { game: object }).game,
+        ...more,
         system: { id: system, version: system === "pf2e" ? "8.5.1" : "6.1.0" },
         release: { generation: 14 },
         actors: { contents: actors },
@@ -1449,6 +1451,16 @@ describe("Channel response signing", () => {
     expect(live).toContain(CAP_PF2E_NPC_WRITES);
     expect(old).toContain(CAP_PF2E_NPC_WRITES);
     expect(capsOn("dnd5e", [pc(apis)])).not.toContain(CAP_PF2E_NPC_WRITES);
+    // A creature's Strike rides the check lane, which needs pf2e's `Check`.
+    expect(live).not.toContain(CAP_PF2E_NPC_STRIKE);
+    // ... and the combat lane, whose keys it reads: with a backend that takes
+    // a Pathfinder combat only.
+    const check = { pf2e: { Check: {} } };
+    expect(capsOn("pf2e", [], check)).toContain("pf2e.check.v1");
+    expect(capsOn("pf2e", [], check)).not.toContain(CAP_PF2E_NPC_STRIKE);
+    setAgentTakesPf2eCombat(true);
+    expect(capsOn("pf2e", [], check)).toContain(CAP_PF2E_NPC_STRIKE);
+    setAgentTakesPf2eCombat(false);
     // The states token needs the resources AND the statistics lanes: a
     // character without prepared statistics withholds the read.
     expect(capsOn("pf2e", [])).toContain("pf2e.statistics.v1");
