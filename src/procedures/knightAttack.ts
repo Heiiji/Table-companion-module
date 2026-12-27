@@ -100,10 +100,13 @@ const OPTIONAL_KEYS = [
   "combatant",
   "target",
   "weaponName",
+  "grip",
 ] as const;
 
 const ORIGINS = ["app", "player"] as const;
 const VISIBILITIES = ["public", "gm", "blind", "self"] as const;
+/** The system's own two keys, as a sheet read names its attacks. */
+const GRIPS = ["1main", "2main"] as const;
 /** Weapon effects whose roll reads the GM's own targets, not the injected ones. */
 const READS_USER_TARGETS = ["cadence", "chromeligneslumineuses"];
 
@@ -124,6 +127,9 @@ export interface KnightAttackV1 {
   target?: string;
   /** The combatant's weapon by its name, when neither id finds it. */
   weaponName?: string;
+  /** How the combatant holds a weapon made for one or two hands. Without it,
+   * the grip its sheet shows. */
+  grip?: (typeof GRIPS)[number];
   label: string;
   dice: number;
   bonus: number[];
@@ -219,8 +225,11 @@ export function validateKnightAttackV1(payload: unknown): KnightAttackV1 {
       (p.style !== "akimbo" || p.secondaryEntryId === p.entryId))
   )
     invalid("Akimbo needs a different second weapon and its attack mode");
-  if (!("combatant" in p) && ("target" in p || "weaponName" in p))
-    invalid("target and weaponName need a combatant");
+  if (
+    !("combatant" in p) &&
+    ("target" in p || "weaponName" in p || "grip" in p)
+  )
+    invalid("target, weaponName and grip need a combatant");
   return {
     eventId: identifier(p.eventId, "eventId", uuid),
     origin: oneOf(p.origin, "origin", ORIGINS),
@@ -287,6 +296,7 @@ export function validateKnightAttackV1(payload: unknown): KnightAttackV1 {
     ...("weaponName" in p
       ? { weaponName: text(p.weaponName, "weaponName", 120, true) }
       : {}),
+    ...("grip" in p ? { grip: oneOf(p.grip, "grip", GRIPS) } : {}),
     label: text(p.label, "label", 120, true),
     dice: integer(p.dice, "dice", 1, 60),
     bonus: list(p.bonus, "bonus", 10).map((b, i) =>
@@ -601,6 +611,14 @@ async function attack(req: KnightAttackV1): Promise<KnightAttackResultV1> {
       (system.options2mains as Dict | undefined)?.has
     )
       (system.options2mains as Dict).actuel = "2main";
+    if (req.grip) {
+      if (isRanged || !(system.options2mains as Dict | undefined)?.has)
+        throw new RpcError(
+          "weapon_unsupported",
+          `${PROCEDURE}: that weapon has one grip`,
+        );
+      (system.options2mains as Dict).actuel = req.grip;
+    }
     return {
       id: docId(entry),
       name: (entry as { name?: string }).name,

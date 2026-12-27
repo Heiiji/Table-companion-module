@@ -1318,8 +1318,39 @@ describe("a creature's attack in a combat", () => {
     expect(rollCalls).toHaveLength(1);
   });
 
-  it("takes the three keys for a combatant alone", () => {
-    for (const over of [{ target: ANNA }, { weaponName: "Griffes" }])
+  it("holds a weapon made for one or two hands the way the app says", async () => {
+    const hand = (dice: number) => ({
+      degats: { dice, fixe: 0 },
+      violence: { dice, fixe: 0 },
+    });
+    const [, two] = (world.combats.contents as Dict[])[0].combatants.contents;
+    const [claws] = two.actor.items.contents as Dict[];
+    const options2mains = {
+      has: true,
+      actuel: "1main",
+      "1main": hand(3),
+      "2main": hand(5),
+    };
+    claws.system = { type: "contact", who: "two", options2mains };
+    const prepare = vi.spyOn(FakeRollKnight.prototype, "prepareWpnContact");
+    const grips = () =>
+      prepare.mock.calls.map(([w]) => (w as Dict).system.options2mains.actuel);
+    await attack();
+    await attack({ eventId: ENTRY, grip: "2main" });
+    expect(grips()).toEqual(["1main", "2main"]);
+    expect(options2mains.actuel).toBe("1main");
+    options2mains.has = false;
+    await expect(
+      attack({ eventId: crypto.randomUUID(), grip: "2main" }),
+    ).rejects.toMatchObject({ code: "weapon_unsupported" });
+  });
+
+  it("takes the four keys for a combatant alone", () => {
+    for (const over of [
+      { target: ANNA },
+      { weaponName: "Griffes" },
+      { grip: "1main" },
+    ])
       expect(() => validateKnightAttackV1(payload(over))).toThrow(
         /need a combatant/,
       );
