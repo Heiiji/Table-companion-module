@@ -1,0 +1,238 @@
+import {
+  type ActorLike,
+  type CombatLike,
+  type CombatantLike,
+  systemId,
+} from "../foundry/runtime.js";
+import {
+  contentsOf,
+  docId,
+  finiteAt,
+  hasPath,
+  integer,
+  record,
+  valueAt,
+} from "./upsertShared.js";
+
+/**
+ * The hit points a creature carries into a combat, and its fall, as the combat
+ * mirror reads and writes them (`life`, `defeated`). Always through the
+ * combatant's own Actor: a token that is not linked has its own, which keeps
+ * only what differs from the world's Actor. Writing that Actor instead would
+ * wound every token of it that is still intact.
+ *
+ * Never a player's character: its counters have their own lanes.
+ */
+
+/** Gauge by gauge, those the creature has. `hp` is also Knight's `sante`, a
+ * bande's cohesion included. */
+export interface CombatLifeV1 {
+  hp?: number;
+  armour?: number;
+  energy?: number;
+}
+
+export interface CombatFighterV1 {
+  life?: CombatLifeV1;
+  /** Out of the fight, as the combat tracker shows it. */
+  defeated?: boolean;
+}
+
+export const GAUGES = ["hp", "armour", "energy"] as const;
+type Gauge = (typeof GAUGES)[number];
+
+const MAX_LIFE = 1_000_000;
+
+/** Where a gauge is stored, and its prepared maximum. */
+type Pools = Partial<Record<Gauge, { value: string; max: string }>>;
+
+const pool = (name: string) => ({ value: `${name}.value`, max: `${name}.max` });
+const SANTE = pool("sante");
+const ARMOUR = pool("armure");
+const ENERGY = pool("energie");
+
+/** The creatures of each system, by Actor type. A Knight gauge the Actor's
+ * `options` switch off is not read; force field, shield, resilience and a
+ * bande's overflow stay on each side. */
+const CREATURES: Record<string, Record<string, Pools>> = {
+  dnd5e: {
+    npc: {
+      hp: {
+        value: "attributes.hp.value",
+        // Prepared: `max + tempmax`.
+        max: "attributes.hp.effectiveMax",
+      },
+    },
+  },
+  pf2e: { npc: { hp: pool("attributes.hp") } },
+  knight: {
+    pnj: { hp: SANTE, armour: ARMOUR, energy: ENERGY },
+    creature: { hp: SANTE, armour: ARMOUR, energy: ENERGY },
+    bande: { hp: SANTE },
+    vehicule: { armour: ARMOUR, energy: ENERGY },
+  },
+};
+
+export function supportsCombatLife(): boolean {
+  return systemId() in CREATURES;
+}
+
+/** Whether the paired backend said, on its last verified hello / hello.ack,
+ * that it reads the creatures' life (`CAP_COMBAT_LIFE`). */
+let readsLife = false;
+
+/** Recorded by the channel from each verified backend hello / hello.ack. */
+export function setAgentReadsLife(on: boolean): void {
+  readsLife = on;
+}
+
+export function agentReadsLife(): boolean {
+  return readsLife && supportsCombatLife();
+}
+
+function poolsOf(actor: ActorLike | null | undefined): Pools | undefined {
+  const pools = CREATURES[systemId()]?.[actor?.type ?? ""];
+  if (!actor || !pools) return undefined;
+  return Object.fromEntries(
+    Object.entries(pools).filter(
+      ([, { value }]) =>
+        hasPath(actor.system, value) &&
+        valueAt(actor.system, `options.${value.split(".")[0]}`) !== false,
+    ),
+  );
+}
+
+const whole = (value: number) =>
+  Math.min(MAX_LIFE, Math.max(0, Math.floor(value)));
+
+function gauges(actor: ActorLike, pools: Pools, of: "value" | "max") {
+  const life: CombatLifeV1 = {};
+  for (const gauge of GAUGES) {
+    const path = pools[gauge]?.[of];
+    const value = path === undefined ? undefined : finiteAt(actor.system, path);
+    if (value !== undefined) life[gauge] = whole(value);
+  }
+  return Object.keys(life).length ? life : undefined;
+}
+
+/** What a combatant shows of its creature, or null for a player's character,
+ * and for a combatant without an Actor. */
+export function fighterState(c: CombatantLike): {
+  linked: boolean;
+  life: CombatLifeV1;
+  defeated: boolean;
+  lifeMax?: CombatLifeV1;
+} | null {
+  const actor = c.actor;
+  const pools = poolsOf(actor);
+  const life = actor && pools && gauges(actor, pools, "value");
+  if (!actor || !life) return null;
+  const lifeMax = gauges(actor, pools, "max");
+  return {
+    // Without a token, the combatant is the world's Actor itself.
+    linked: !c.token || c.token.actorLink === true,
+    life,
+    defeated: isDefeated(c),
+    ...(lifeMax && { lifeMax }),
+  };
+}
+
+/** The status counts too: a damage card of Knight sets it and leaves
+ * `defeated` as it was. */
+const isDefeated = (c: CombatantLike): boolean =>
+  c.isDefeated === true || c.defeated === true;
+
+/** The `life` and `defeated` a combatant of a request carries. */
+export function fighterValues(
+  p: { life?: unknown; defeated?: unknown },
+  path: string,
+  invalid: (message: string) => never,
+): CombatFighterV1 {
+  const fighter: CombatFighterV1 = {};
+  if (p.life !== undefined) {
+    const said = record(p.life, `${path}.life`, [...GAUGES]);
+    const life: CombatLifeV1 = {};
+    for (const gauge of GAUGES)
+      if (said[gauge] !== undefined)
+        life[gauge] = integer(
+          said[gauge],
+          `${path}.life.${gauge}`,
+          0,
+          MAX_LIFE,
+        );
+    if (!Object.keys(life).length) invalid(`${path}.life says no gauge`);
+    fighter.life = life;
+  }
+  if (p.defeated !== undefined) {
+    if (typeof p.defeated !== "boolean")
+      invalid(`${path}.defeated must be a boolean`);
+    fighter.defeated = p.defeated;
+  }
+  return fighter;
+}
+
+/** Foundry's status of the fallen. */
+function defeatedStatus(): string {
+  const config = (globalThis as { CONFIG?: unknown }).CONFIG as
+    { specialStatusEffects?: { DEFEATED?: string } } | undefined;
+  return config?.specialStatusEffects?.DEFEATED ?? "dead";
+}
+
+/** Writes what the app changed of a creature, on the combatant's own Actor:
+ * its hit points in one update, never above their maximum, then its fall as
+ * the combat tracker marks it. `keeps` says a value is Foundry's to keep. */
+export async function writeFighter(
+  combat: CombatLike,
+  c: CombatantLike,
+  asked: CombatFighterV1,
+  keeps: <T>(
+    now: T,
+    value: T,
+    of: (f?: CombatFighterV1) => T | undefined,
+  ) => boolean,
+): Promise<void> {
+  const now = fighterState(c);
+  const actor = c.actor;
+  if (!now || !actor) return;
+  const pools = poolsOf(actor)!;
+  const changes: Record<string, unknown> = {};
+  for (const gauge of GAUGES) {
+    const value = asked.life?.[gauge];
+    const shown = now.life[gauge];
+    if (value === undefined || shown === undefined || shown === value) continue;
+    if (keeps(shown, value, (f) => f?.life?.[gauge])) continue;
+    const most = now.lifeMax?.[gauge];
+    changes[`system.${pools[gauge]!.value}`] =
+      most === undefined ? value : Math.min(value, most);
+  }
+  if (Object.keys(changes).length) await actor.update(changes);
+  const defeated = asked.defeated;
+  if (
+    defeated === undefined ||
+    // Read again: a system may mark the fall on the update above.
+    isDefeated(c) === defeated ||
+    keeps(now.defeated, defeated, (f) => f?.defeated)
+  )
+    return;
+  if (c.defeated !== defeated)
+    await combat.updateEmbeddedDocuments("Combatant", [
+      { _id: docId(c), defeated },
+    ]);
+  await actor.toggleStatusEffect?.(defeatedStatus(), {
+    overlay: true,
+    active: defeated,
+  });
+}
+
+/** True for a change of `actor` a shared combat shows. */
+export function isFighter(
+  actor: ActorLike | null | undefined,
+  combats: Iterable<CombatLike>,
+): boolean {
+  if (!poolsOf(actor)) return false;
+  return [...combats].some((combat) =>
+    contentsOf(combat.combatants).some(
+      (c) => c.actor === actor || (c.actorId && c.actorId === docId(actor!)),
+    ),
+  );
+}

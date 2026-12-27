@@ -1,3 +1,8 @@
+import {
+  fighterValues,
+  writeFighter,
+  type CombatFighterV1,
+} from "./combatLife.js";
 import { MODULE_ID } from "../constants.js";
 import {
   combatImplementation,
@@ -70,7 +75,7 @@ const MAX_NAME = 120;
 const MAX_ROUND = 9999;
 const MAX_INITIATIVE = 1_000_000;
 
-interface CombatantSyncV1 {
+interface CombatantSyncV1 extends CombatFighterV1 {
   key: string;
   actorId: string | null;
   name: string;
@@ -109,7 +114,7 @@ export interface CombatValuesV1 {
 
 type CombatantValuesV1 = Pick<
   CombatantSyncV1,
-  "key" | "name" | "initiative" | "hidden"
+  "key" | "name" | "initiative" | "hidden" | "life" | "defeated"
 >;
 
 export interface CombatSyncResultV1 {
@@ -201,6 +206,8 @@ function combatantValues(p: Dict, path: string): CombatantValuesV1 {
       return v;
     }),
     hidden: p.hidden,
+    // Present only when sent: an absent key keeps the digest as it was.
+    ...fighterValues(p, path, invalid),
   };
 }
 
@@ -213,6 +220,8 @@ function combatant(value: unknown, index: number): CombatantSyncV1 {
     "initiative",
     "hidden",
     "foundryCombatantId",
+    "life",
+    "defeated",
   ]);
   const entry: CombatantSyncV1 = {
     ...combatantValues(p, path),
@@ -256,7 +265,14 @@ function combatValues(value: unknown, path: string): CombatValuesV1 {
   return combatFields(p, (c, index) => {
     const at = `${path}.combatants[${index}]`;
     const values = combatantValues(
-      record(c, at, ["key", "name", "initiative", "hidden"]),
+      record(c, at, [
+        "key",
+        "name",
+        "initiative",
+        "hidden",
+        "life",
+        "defeated",
+      ]),
       at,
     );
     if (values.initiative !== null && !Number.isInteger(values.initiative))
@@ -299,12 +315,16 @@ function askedValues(req: CombatSyncV1): CombatValuesV1 {
   return {
     round: req.round,
     activeKey: req.activeKey,
-    combatants: req.combatants.map(({ key, name, initiative, hidden }) => ({
-      key,
-      name,
-      initiative: initiative === null ? null : appInitiative(initiative),
-      hidden,
-    })),
+    combatants: req.combatants.map(
+      ({ key, name, initiative, hidden, life, defeated }) => ({
+        key,
+        name,
+        initiative: initiative === null ? null : appInitiative(initiative),
+        hidden,
+        ...(life && { life }),
+        ...(defeated !== undefined && { defeated }),
+      }),
+    ),
   };
 }
 
@@ -556,7 +576,39 @@ function existingCombatantData(
   return data;
 }
 
+/** The request being applied: its creatures, its turns, then its mark. */
+let running: Promise<unknown> | undefined;
+
+/** How long a reading waits for it. */
+const SETTLE_MS = 5000;
+
+/** Resolves once no request is being applied, `SETTLE_MS` at most: read halfway,
+ * a creature the app has just hurt would pass for the Gamemaster's own doing. */
+export async function combatSyncSettled(): Promise<void> {
+  if (!running) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, SETTLE_MS);
+  });
+  await Promise.race([running, late]);
+  clearTimeout(timer);
+}
+
 export const combatSyncV1: Procedure = async (payload) => {
+  const run = applyCombatSync(payload);
+  const settled = run.then(
+    () => undefined,
+    () => undefined,
+  );
+  running = settled;
+  try {
+    return await run;
+  } finally {
+    if (running === settled) running = undefined;
+  }
+};
+
+async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
   const req = validateCombatSyncV1(payload);
   assertGMResponder("combat.sync.v1");
   if (!supportsCombatSyncV1Runtime() || !combatSyncTaken())
@@ -592,7 +644,7 @@ export const combatSyncV1: Procedure = async (payload) => {
   let reflagged = false;
   if (combat) {
     const previous = storedResult(combat);
-    if (alreadyApplied(previous, req.sequence, digest, "sequence"))
+    if (previous && alreadyApplied(previous, req.sequence, digest, "sequence"))
       return previous;
   } else if (req.foundryCombatId || req.base) {
     // A Combat adopted or read in Foundry is never re-created: if Foundry
@@ -696,6 +748,21 @@ export const combatSyncV1: Procedure = async (payload) => {
     await combat.updateEmbeddedDocuments("Combatant", updates);
   if (creates.length)
     await combat.createEmbeddedDocuments("Combatant", creates);
+
+  // Before any turn is played: what the app did came first, and what Foundry
+  // runs at the end of that turn comes after it.
+  const landedByKey = new Map(
+    contentsOf(combat.combatants).map((c) => [keyOf(c), c]),
+  );
+  for (const entry of req.combatants) {
+    const c = landedByKey.get(entry.key);
+    if (!c || (!entry.life && entry.defeated === undefined)) continue;
+    const last = writtenByKey.get(entry.key);
+    const read = baseByKey.get(entry.key);
+    await writeFighter(combat, c, entry, (now, value, of) =>
+      foundryKeeps(now, value, of(last), of(read)),
+    );
+  }
 
   // Foundry orders turns itself (initiative, then name, then id): the active
   // index is read from its order after the initiatives landed.
@@ -840,4 +907,4 @@ export const combatSyncV1: Procedure = async (payload) => {
     quietly,
   );
   return result;
-};
+}

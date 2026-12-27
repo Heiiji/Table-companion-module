@@ -76,7 +76,7 @@ export interface ActorLike {
   /** Foundry's status toggle (create or delete the status's effect). */
   toggleStatusEffect?(
     statusId: string,
-    options: { active: boolean },
+    options: { active: boolean; overlay?: boolean },
   ): Promise<unknown>;
   /** pf2e: raise a valued condition, or create it when absent. */
   increaseCondition?(
@@ -234,6 +234,12 @@ export interface CombatantLike {
   isNPC?: boolean;
   /** pf2e: whether its token shows its name to the players. */
   playersCanSeeName?: boolean;
+  /** Its token's own Actor when that token is not linked, else the world's. */
+  actor?: ActorLike | null;
+  token?: TokenLike | null;
+  defeated?: boolean;
+  /** `defeated`, or its Actor has the status of the fallen. */
+  isDefeated?: boolean;
   getFlag?(namespace: string, key: string): unknown;
 }
 
@@ -274,6 +280,7 @@ export interface TokenLike {
   id?: string;
   _id?: string;
   actorId?: string | null;
+  actorLink?: boolean;
 }
 
 /** A Scene, as far as finding an actor's token on it. */

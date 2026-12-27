@@ -3,14 +3,22 @@ import type { Procedure } from "../rpc/registry.js";
 import {
   foundryHooks,
   gameCombats,
+  type ActorLike,
   type CombatLike,
   type CombatantLike,
 } from "../foundry/runtime.js";
 import { isResponder } from "../setup/election.js";
 import { pairedAgentUserId } from "../setup/identity.js";
 import {
+  agentReadsLife,
+  fighterState,
+  isFighter,
+  type CombatLifeV1,
+} from "./combatLife.js";
+import {
   appName,
   PF2E_NAMES_SETTING,
+  combatSyncSettled,
   combatSyncTaken,
   readsHidden,
   supportsCombatSyncV1Runtime,
@@ -54,6 +62,12 @@ interface CombatantStateV1 {
   initiative: number | null;
   hidden: boolean;
   appKey: string | null;
+  /** Of a creature, for a backend that reads it. Not linked: its token has hit
+   * points of its own. */
+  linked?: boolean;
+  life?: CombatLifeV1;
+  defeated?: boolean;
+  lifeMax?: CombatLifeV1;
 }
 
 interface CombatStateEntryV1 {
@@ -105,6 +119,22 @@ function combatantState(c: CombatantLike): CombatantStateV1 | null {
         : null,
     hidden: readsHidden(c),
     appKey: idOrNull(flagValue(c, FLAG_KEYS.combatantKey), bindingId),
+    ...(agentReadsLife() && fighterState(c)),
+  };
+}
+
+/** `written` as this backend reads it. */
+function readableWritten(combat: CombatLike): CombatValuesV1 | null {
+  const written = readsWritten ? writtenValues(combat) : null;
+  if (!written || agentReadsLife()) return written;
+  return {
+    ...written,
+    combatants: written.combatants.map(({ key, name, initiative, hidden }) => ({
+      key,
+      name,
+      initiative,
+      hidden,
+    })),
   };
 }
 
@@ -135,7 +165,7 @@ function combatState(
     combat.combatant ??
     (combat.turn != null ? combat.turns?.[combat.turn] : undefined);
   const sequence = sync.appliedRevision;
-  const written = readsWritten ? writtenValues(combat) : null;
+  const written = readableWritten(combat);
   return {
     id,
     active: combat.active === true,
@@ -178,8 +208,12 @@ export function combatStateV1Snapshot(): CombatStateV1 {
   return { schemaVersion: 1, truncated, combats };
 }
 
-/** `combat.state.v1`: the snapshot, on demand (a read; no argument). */
-export const combatStateV1: Procedure = () => combatStateV1Snapshot();
+/** `combat.state.v1`: the snapshot, on demand (a read; no argument), never of
+ * a request half applied. */
+export const combatStateV1: Procedure = async () => {
+  await combatSyncSettled();
+  return combatStateV1Snapshot();
+};
 
 const COMBAT_HOOKS = [
   "createCombat",
@@ -215,12 +249,29 @@ export function startCombatStateWatcher(channel: Channel): void {
   for (const hook of COMBAT_HOOKS) hooks?.on(hook, () => schedule());
   // pf2e: a token that shows its name to the players, or no longer.
   hooks?.on("updateToken", (_token: unknown, changes: unknown) => {
-    if ((changes as Dict | undefined)?.displayName !== undefined) schedule();
+    const { displayName, actorLink } = (changes ?? {}) as Dict;
+    if (displayName !== undefined || actorLink !== undefined) schedule();
   });
   for (const hook of ["createSetting", "updateSetting"])
     hooks?.on(hook, (setting: unknown) => {
       if ((setting as Dict | undefined)?.key === PF2E_NAMES_SETTING) schedule();
     });
+  // A creature of a combat is hurt, healed, falls or rises. A token's own Actor
+  // fires the same hooks as the world's, on every client.
+  const creature = (actor: unknown) => {
+    if (
+      agentReadsLife() &&
+      isFighter(actor as ActorLike, contentsOf(gameCombats()))
+    )
+      schedule();
+  };
+  hooks?.on("updateActor", (actor: unknown, changes: unknown) => {
+    if ((changes as Dict | undefined)?.system !== undefined) creature(actor);
+  });
+  for (const hook of ["createActiveEffect", "deleteActiveEffect"])
+    hooks?.on(hook, (effect: unknown) =>
+      creature((effect as { parent?: unknown } | undefined)?.parent),
+    );
   // A tab that becomes the responder (a GM joined or left) says it too.
   hooks?.on("userConnected", () => schedule(1000));
   schedule(1000);

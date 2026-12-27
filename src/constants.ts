@@ -164,6 +164,13 @@ export const CAP_COMBAT_SYNC_PF2E = "combatSyncPf2eV1";
  * name — it has no handler. */
 export const CAP_COMBAT_SYNC_BASE = "combatSyncBaseV1";
 
+/** Capability token advertised with `combat.sync.v1`: this build takes `life`
+ * and `defeated` of a combatant, and writes them on that combatant's own Actor.
+ * The BACKEND says the same word on its own hello / hello.ack when it reads
+ * them in `combat.state.v1`; an older one refuses a snapshot that has them. NOT
+ * a procedure name — it has no handler. */
+export const CAP_COMBAT_LIFE = "combatLifeV1";
+
 /** Capability token advertised with `CAP_BINDING_TAKEOVER`: a `reclaim` on
  * `actor.resources.v1` takes the binding back and writes no value — the
  * reclaiming table then reads Foundry's current values. This build accepts a

@@ -226,8 +226,8 @@ describe("combatStateV1Snapshot", () => {
     expect(snap.combats[0].combatants).toHaveLength(64);
   });
 
-  it("is empty when Foundry holds no Combat, and the procedure answers the same", () => {
-    expect(combatStateV1({}, {} as never)).toEqual({
+  it("is empty when Foundry holds no Combat, and the procedure answers the same", async () => {
+    await expect(combatStateV1({}, {} as never)).resolves.toEqual({
       schemaVersion: 1,
       truncated: false,
       combats: [],

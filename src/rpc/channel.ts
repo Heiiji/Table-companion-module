@@ -8,6 +8,7 @@ import {
   CAP_KNIGHT_NPC_RESOURCES,
   CAP_BINDING_RECLAIM,
   CAP_BINDING_TAKEOVER,
+  CAP_COMBAT_LIFE,
   CAP_COMBAT_STATE_WRITTEN,
   CAP_COMBAT_SYNC_BASE,
   CAP_COMBAT_SYNC_PF2E,
@@ -38,6 +39,10 @@ import {
   combatSyncTaken,
   setAgentTakesPf2eCombat,
 } from "../procedures/combatSync.js";
+import {
+  setAgentReadsLife,
+  supportsCombatLife,
+} from "../procedures/combatLife.js";
 import { setAgentReadsWritten } from "../procedures/combatSyncState.js";
 import { CONSUMABLE_USE_CAPABILITY } from "../procedures/pf2eCard.js";
 import {
@@ -306,7 +311,10 @@ export class Channel {
     // The base values ride the lanes that take them.
     if (WRITE_BASE_PROCEDURES.some((proc) => caps.includes(proc)))
       caps.push(CAP_WRITE_BASE);
-    if (caps.includes("combat.sync.v1")) caps.push(CAP_COMBAT_SYNC_BASE);
+    if (caps.includes("combat.sync.v1")) {
+      caps.push(CAP_COMBAT_SYNC_BASE);
+      if (supportsCombatLife()) caps.push(CAP_COMBAT_LIFE);
+    }
     // The rules generation rides the Fifth Edition lane the same way.
     if (caps.includes("dnd5e.resources.v1") && dnd5eRulesVersion() === "modern")
       caps.push(CAP_DND5E_RULES_MODERN);
@@ -572,6 +580,7 @@ export class Channel {
     setAgentReadsWritten(
       env.capabilities?.includes(CAP_COMBAT_STATE_WRITTEN) ?? false,
     );
+    setAgentReadsLife(env.capabilities?.includes(CAP_COMBAT_LIFE) ?? false);
     // Told before the backend was heard: say again what this world offers.
     const takesPf2e = env.capabilities?.includes(CAP_COMBAT_SYNC_PF2E) ?? false;
     if (setAgentTakesPf2eCombat(takesPf2e) && env.type === "hello.ack")
