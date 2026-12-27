@@ -15,6 +15,11 @@ import {
   knightFollowupV1,
   supportsKnightFollowupV1Runtime,
 } from "./knightFollowup.js";
+import {
+  dnd5eAttackV1,
+  midiRollsAttacks,
+  supportsDnd5eAttackV1Runtime,
+} from "./dnd5eAttack.js";
 import { dnd5eResourcesV1 } from "./dnd5eResources.js";
 import { pf2eActorUpsertV1 } from "./pf2eActorUpsert.js";
 import { pf2eActorCompleteV1 } from "./pf2eActorComplete.js";
@@ -226,6 +231,20 @@ export function registerBuiltinProcedures(registry: ProcedureRegistry): void {
     registry.markUnsupported(
       "dnd5e.resources.v1",
       `dnd5e ${systemVersion() || "unknown"} on Foundry ${foundryGeneration() || "unknown"}; requires ${DND5E_RESOURCES_REQUIREMENT}`,
+    );
+  }
+  // A creature's attack and its damage, rolled by dnd5e from its token.
+  if (supportsDnd5eAttackV1Runtime()) {
+    registry.register("dnd5e.attack.v1", dnd5eAttackV1, {
+      kind: "mutation",
+      signedOnly: true,
+    });
+  } else if (systemId() === "dnd5e") {
+    registry.markUnsupported(
+      "dnd5e.attack.v1",
+      midiRollsAttacks()
+        ? "Midi-QOL rolls attacks its own way: the app keeps its own dice"
+        : `dnd5e ${systemVersion() || "unknown"} on Foundry ${foundryGeneration() || "unknown"}; requires ${DND5E_RESOURCES_REQUIREMENT}`,
     );
   }
   // A Pathfinder 2e character draft made from the apps: name, ownership,

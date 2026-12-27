@@ -49,6 +49,7 @@ export type RpcErrorCode =
   | "strike_not_found"
   | "combatant_not_found"
   | "target_out_of_range"
+  | "attack_not_found"
   | "spell_not_found"
   | "item_not_found"
   | "roll_refused"

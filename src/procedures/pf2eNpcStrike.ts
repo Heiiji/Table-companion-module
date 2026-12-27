@@ -1,17 +1,12 @@
 import { MODULE_ID } from "../constants.js";
 import {
   foundryGame,
-  foundryHooks,
   type CombatantLike,
   type Dict,
 } from "../foundry/runtime.js";
 import { RpcError } from "../rpc/errors.js";
-import {
-  newDocumentId,
-  stampedCard,
-  visibilityOf,
-  type CardMessage,
-} from "./chatCards.js";
+import { stampedAtBirth } from "./cardBirth.js";
+import { visibilityOf } from "./chatCards.js";
 import { combatantOf, fighterOf } from "./fighters.js";
 import {
   CHECK_LANE,
@@ -70,58 +65,11 @@ export async function npcStrike(req: Pf2eCheckV1): Promise<Pf2eCheckResultV1> {
       "unsupported_runtime",
       `${PROCEDURE}: combatant is for a creature, not a character`,
     );
-  const hooks = foundryHooks();
-  if (!hooks)
-    throw new RpcError(
-      "unsupported_runtime",
-      `${PROCEDURE}: Foundry Hooks are unavailable`,
-    );
   const { strike, roll } = strikeOf(actor, req);
   // A target without a token has no armor class here: no verdict, the app's own.
   const token = req.target ? combatantOf(req.target)?.token : undefined;
-
   const mark = `${MODULE_ID}:${req.eventId}`;
-  let isSeen = false;
-  let result: Pf2eCheckStampV1 | undefined;
   let context: Dict = {};
-  const { whisper, blind } = visibilityOf("gm", foundryGame()?.user?.id ?? "");
-  const hookId = hooks.on(
-    "preCreateChatMessage",
-    (doc: CardMessage, _data: Dict, options: Dict) => {
-      const marks = cardContext(doc).options;
-      if (isSeen || !Array.isArray(marks) || !marks.includes(mark)) return;
-      isSeen = true;
-      context = cardContext(doc);
-      try {
-        const messageId = newDocumentId();
-        result = checkResult(
-          req,
-          doc.rolls?.[0] as CheckRoll,
-          context,
-          messageId,
-        );
-        options.keepId = true; // the id its stamped result names
-        doc.updateSource?.({
-          _id: messageId,
-          whisper,
-          blind,
-          ...speakerOf(combatant),
-          ...NO_AUTOMATIC_DAMAGE,
-          [`flags.${MODULE_ID}`]: {
-            eventId: req.eventId,
-            origin: req.origin,
-            lane: CHECK_LANE,
-            combatant: req.combatant,
-            result,
-          },
-        });
-      } catch {
-        // Never a card the app cannot read back: the roll is refused.
-        result = undefined;
-        return false;
-      }
-    },
-  );
   const run = () =>
     roll({
       rollTwice: req.rollTwice ?? false,
@@ -130,29 +78,42 @@ export async function npcStrike(req: Pf2eCheckV1): Promise<Pf2eCheckResultV1> {
       event: skipDialogEvent(),
       ...(token ? { target: { document: token } } : {}),
     });
-  let rolled: unknown;
-  let failure: unknown;
-  try {
-    rolled = await (token ? run() : withoutGmTargets(run));
-  } catch (error) {
-    failure = error; // what follows a card already posted may fail
-  } finally {
-    hooks.off?.("preCreateChatMessage", hookId);
-  }
-  if (result && stampedCard(req.eventId, CHECK_LANE))
-    return { ...result, dcValue: dcValueOf(context) };
-  if (failure) throw failure;
-  if (!rolled)
-    throw token && (strike.item as { isRanged?: unknown }).isRanged === true
-      ? new RpcError(
-          "target_out_of_range",
-          `${PROCEDURE}: the target is out of the Strike's range`,
-        )
-      : refused("pf2e did not roll");
-  if (isSeen) throw refused("Foundry did not create the card");
-  // Its card is on the chat without our stamp: never a second roll.
-  throw new RpcError(
-    "procedure_failed",
-    `${PROCEDURE}: pf2e's card could not be recognised`,
+  const result = await stampedAtBirth<Pf2eCheckStampV1>(
+    (doc) => {
+      const marks = cardContext(doc).options;
+      return Array.isArray(marks) && marks.includes(mark);
+    },
+    (doc, messageId) => {
+      context = cardContext(doc);
+      return {
+        stamp: {
+          eventId: req.eventId,
+          origin: req.origin,
+          lane: CHECK_LANE,
+          combatant: req.combatant,
+          result: checkResult(
+            req,
+            doc.rolls?.[0] as CheckRoll,
+            context,
+            messageId,
+          ),
+        },
+        changes: {
+          ...visibilityOf("gm", foundryGame()?.user?.id ?? ""),
+          ...speakerOf(combatant),
+          ...NO_AUTOMATIC_DAMAGE,
+        },
+      };
+    },
+    () => (token ? run() : withoutGmTargets(run)),
+    refused,
+    () =>
+      token && (strike.item as { isRanged?: unknown }).isRanged === true
+        ? new RpcError(
+            "target_out_of_range",
+            `${PROCEDURE}: the target is out of the Strike's range`,
+          )
+        : refused("pf2e did not roll"),
   );
+  return { ...result, dcValue: dcValueOf(context) };
 }
