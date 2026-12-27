@@ -4,6 +4,7 @@ import {
   dnd5eAttackV1,
   validateDnd5eAttackV1,
 } from "../src/procedures/dnd5eAttack.js";
+import { aimingAt } from "../src/procedures/fighters.js";
 import { registerBuiltinProcedures } from "../src/procedures/index.js";
 import { ProcedureRegistry } from "../src/rpc/registry.js";
 import { MODULE_ID, SETTING_AGENT_USER } from "../src/constants.js";
@@ -362,6 +363,20 @@ describe("a creature's attack in Fifth Edition", () => {
     expect(await call()).toEqual({ ...first, alreadyRolled: true });
     expect(joined).toEqual({ ...first, alreadyRolled: true });
     expect(calls).toHaveLength(1);
+  });
+
+  it("gives the Gamemaster's targets back once, however the rolls overlap", async () => {
+    const mine = world.user.targets;
+    const ends: (() => void)[] = [];
+    const rolling = () =>
+      aimingAt(token(1) as never, () => new Promise<void>((r) => ends.push(r)));
+    const [first, second] = [rolling(), rolling()];
+    ends[0]();
+    await first;
+    expect(world.user.targets).not.toBe(mine);
+    ends[1]();
+    await second;
+    expect(world.user.targets).toBe(mine);
   });
 
   it("never takes another card for its own", async () => {

@@ -36,6 +36,7 @@ import {
   type TokenObj,
 } from "./chatCards.js";
 
+import { withoutGmTargets } from "./fighters.js";
 import { npcStrike } from "./pf2eNpcStrike.js";
 
 /**
@@ -332,33 +333,6 @@ function rollTarget(
     ?.targets;
   const token = targets ? [...targets][0] : undefined;
   return token ? { token, none: false } : { none: true };
-}
-
-/** Rolls currently hiding the Gamemaster's targets, and the set they hid. */
-let hidden: { targets: unknown; rolls: number } | null = null;
-
-/**
- * Runs `roll` with the responder Gamemaster's targets swapped for an empty set,
- * then puts the very same set back: nothing is untargeted, no hook fires, and
- * the Gamemaster's selection is unchanged after the call. Overlapping rolls
- * share one swap.
- */
-export async function withoutGmTargets<T>(roll: () => Promise<T>): Promise<T> {
-  const user = foundryGame()?.user as { targets?: unknown } | undefined;
-  if (!user) return roll();
-  if (!hidden) {
-    hidden = { targets: user.targets, rolls: 0 };
-    user.targets = new Set();
-  }
-  hidden.rolls++;
-  try {
-    return await roll();
-  } finally {
-    if (--hidden.rolls === 0) {
-      user.targets = hidden.targets;
-      hidden = null;
-    }
-  }
 }
 
 /** The request's DC as pf2e takes it; a hidden one shows the Gamemaster

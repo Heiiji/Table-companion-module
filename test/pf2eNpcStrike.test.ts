@@ -114,7 +114,11 @@ function goblin(name: string, token: string): Dict {
       dice: [{ faces: 6, results: [{ result: 3, active: true }] }],
       kinds: ["damage"],
     };
-    await card("damage-roll", {}, roll);
+    await card(
+      "damage-roll",
+      { options: ["self:action:slug:strike", ...(params.options ?? [])] },
+      roll,
+    );
     return roll;
   };
   return {
@@ -428,7 +432,9 @@ describe("its damage", () => {
         whisper: [],
         speaker: { actor: GOBLIN, token: "token1" },
         rolls: [],
-        flags: { pf2e: { context: { type: "damage-roll" } } },
+        flags: {
+          pf2e: { context: { type: "damage-roll", options: ["x"] } },
+        },
       },
     ];
     const result = await followup();
@@ -444,6 +450,50 @@ describe("its damage", () => {
       eventId: DAMAGE,
       followupOf: EVENT,
     });
+  });
+
+  it("is known when pf2e names no token, or another one of the same Actor", async () => {
+    await call();
+    for (const shown of [null, "token1"]) {
+      // A linked creature, the Gamemaster on another scene, or two tokens.
+      world.messages.contents[0]._strike = {
+        damage: async (params: Dict) => {
+          const roll = {
+            formula: "1d6 + 2",
+            total: 5,
+            dice: [],
+            kinds: ["damage"],
+          };
+          await create({
+            whisper: [],
+            speaker: { actor: GOBLIN, token: shown, scene: null },
+            rolls: [roll],
+            flags: {
+              pf2e: {
+                context: { type: "damage-roll", options: params.options },
+              },
+            },
+          });
+          return roll;
+        },
+      };
+      const eventId = DAMAGE.replace("6f1c", shown ? "8f1c" : "7f1c");
+      expect(await followup({ eventId })).toMatchObject({ total: 5 });
+      const card = cards().at(-1)!;
+      expect(card.whisper).toEqual([GM, GM2, COMPANION]);
+      expect(card.speaker).toMatchObject({ token: "token2", scene: "scene1" });
+    }
+    expect(cards()).toHaveLength(3);
+  });
+
+  it("leaves the outcome open when a damage card may be there, never a refusal", async () => {
+    await call();
+    world.messages.contents[0]._strike = { damage: async () => ({ total: 5 }) };
+    await rejects(followup(), "procedure_failed");
+    world.messages.contents[0]._strike = { damage: async () => null };
+    await rejects(followup(), "followup_refused");
+    world.messages.contents[0]._strike = null;
+    await rejects(followup(), "followup_refused");
   });
 
   it("leaves the Gamemaster's target alone when nobody was named", async () => {

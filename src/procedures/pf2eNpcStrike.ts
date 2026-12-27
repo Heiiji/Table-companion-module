@@ -7,7 +7,7 @@ import {
 import { RpcError } from "../rpc/errors.js";
 import { stampedAtBirth } from "./cardBirth.js";
 import { visibilityOf } from "./chatCards.js";
-import { combatantOf, fighterOf } from "./fighters.js";
+import { combatantOf, fighterOf, withoutGmTargets } from "./fighters.js";
 import {
   CHECK_LANE,
   PROCEDURE,
@@ -18,7 +18,6 @@ import {
   refused,
   skipDialogEvent,
   strikeOf,
-  withoutGmTargets,
   type CheckRoll,
   type Pf2eCheckResultV1,
   type Pf2eCheckStampV1,

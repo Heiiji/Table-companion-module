@@ -5,7 +5,6 @@ import {
   type ActorLike,
   type CombatantLike,
   type Dict,
-  type TokenLike,
 } from "../foundry/runtime.js";
 import { RpcError } from "../rpc/errors.js";
 import type { Procedure } from "../rpc/registry.js";
@@ -18,7 +17,7 @@ import {
   visibilityOf,
   type CardMessage,
 } from "./chatCards.js";
-import { combatantOf, fighterOf } from "./fighters.js";
+import { aimingAt, combatantOf, fighterOf } from "./fighters.js";
 import { oneAtATime } from "./knightRollLane.js";
 import {
   DND5E_RESOURCES_REQUIREMENT,
@@ -243,23 +242,6 @@ function namedAttack(
   return { item, activity: attackOf(item)! };
 }
 
-/** dnd5e reads who is aimed at from the Gamemaster's own targets: lends it the
- * app's for the call, or nobody, and puts theirs back. */
-async function aimingAt<T>(
-  token: TokenLike | null | undefined,
-  roll: () => Promise<T>,
-): Promise<T> {
-  const user = foundryGame()?.user as { targets?: unknown } | undefined;
-  if (!user) return roll();
-  const held = user.targets;
-  user.targets = new Set(token ? [{ document: token }] : []);
-  try {
-    return await roll();
-  } finally {
-    user.targets = held;
-  }
-}
-
 /** The changes every card of this lane takes: the Gamemasters alone read it. */
 const forGamemasters = () =>
   visibilityOf("gm", foundryGame()?.user?.id ?? "") as Dict;
@@ -461,7 +443,8 @@ export const dnd5eAttackV1: Procedure = (payload) => {
     supportsDnd5eAttackV1Runtime,
     DND5E_RESOURCES_REQUIREMENT,
   );
-  // One at a time: each call borrows the Gamemaster's targets.
+  // One at a time: dnd5e reads who is aimed at from the Gamemaster's own
+  // targets, which each call borrows.
   return runOnce<Dnd5eAttackResultV1 | Dnd5eDamageResultV1>(
     req.kind === "attack" ? ATTACK_LANE : DAMAGE_LANE,
     req.eventId,

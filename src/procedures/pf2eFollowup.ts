@@ -17,6 +17,8 @@ import {
   record,
   uuid,
 } from "./upsertShared.js";
+import { stampedAtBirth } from "./cardBirth.js";
+import { withoutGmTargets } from "./fighters.js";
 import {
   laneFlags,
   newDocumentId,
@@ -30,7 +32,6 @@ import {
   CHECK_LANE,
   skipDamageDialogEvent,
   supportsPf2eCheckV1Runtime,
-  withoutGmTargets,
   type Pf2eCheckResultV1,
 } from "./pf2eCheck.js";
 import {
@@ -222,20 +223,11 @@ function planFor(req: Pf2eFollowupV1, source: SourceMessage): Plan {
       const roll = critical ? strike.critical : strike.damage;
       if (typeof roll !== "function")
         throw refused("pf2e offers no such damage for the Strike");
-      const context = contextOf(source);
-      const run = (target = {}) =>
+      return () =>
         roll.call(strike, {
-          checkContext: context,
+          checkContext: contextOf(source),
           event: skipDamageDialogEvent(),
-          ...target,
         });
-      if (typeof laneFlags(source)?.combatant !== "string") return run;
-      // A creature hurts the one it struck, never the Gamemaster's target.
-      const uuid = dictAt(context.target, "token");
-      const document = typeof uuid === "string" ? documentAt(uuid) : null;
-      return document
-        ? () => run({ target: { document } })
-        : () => withoutGmTargets(run);
     }
     const origin = dictAt(source.flags?.pf2e, "origin");
     if (!critical && dictAt(origin, "type") === "spell")
@@ -272,6 +264,68 @@ function damageRollClass():
   ) as (new (formula: string) => DamageRollLike) | undefined;
 }
 
+/**
+ * The damage of a creature's Strike (`pf2eNpcStrike.ts`), on the one it struck
+ * and never on the Gamemaster's own target, for the readers of the Strike.
+ * Its card is known as the Strike's is, by an option pf2e copies to it: pf2e
+ * names no token when the Gamemaster looks at another scene, and the first one
+ * it finds when two linked tokens share the Actor.
+ */
+async function creatureDamage(
+  req: Pf2eFollowupV1,
+  source: SourceMessage,
+  messageMode: Pf2eFollowupResultV1["messageMode"],
+): Promise<Pf2eFollowupResultV1> {
+  const strike = source._strike;
+  const critical = req.kind === "critical";
+  const roll = critical ? strike?.critical : strike?.damage;
+  if (typeof roll !== "function")
+    throw refused("pf2e offers no such damage for the Strike");
+  const uuid = dictAt(contextOf(source).target, "token");
+  const document = typeof uuid === "string" ? documentAt(uuid) : null;
+  const mark = `${MODULE_ID}:${req.eventId}`;
+  const run = () =>
+    roll.call(strike, {
+      checkContext: contextOf(source),
+      event: skipDamageDialogEvent(),
+      options: [mark],
+      ...(document ? { target: { document } } : {}),
+    });
+  return stampedAtBirth<Pf2eFollowupResultV1>(
+    (doc) => {
+      const { type, options } = contextOf(doc);
+      return (
+        type === "damage-roll" &&
+        Array.isArray(options) &&
+        options.includes(mark)
+      );
+    },
+    (doc, messageId) => ({
+      stamp: {
+        eventId: req.eventId,
+        origin: req.origin,
+        lane: FOLLOWUP_LANE,
+        followupOf: req.sourceEventId,
+        result: followupResult(
+          doc.rolls?.[0],
+          messageId,
+          critical,
+          messageMode,
+        ),
+      },
+      changes: {
+        whisper: [...(source._source?.whisper ?? source.whisper ?? [])],
+        blind: source._source?.blind ?? source.blind ?? false,
+        "speaker.token": source.speaker?.token ?? null,
+        "speaker.scene": source.speaker?.scene ?? null,
+      },
+    }),
+    () => (document ? run() : withoutGmTargets(run)),
+    refused,
+    () => refused("pf2e did not roll"),
+  );
+}
+
 async function followup(req: Pf2eFollowupV1): Promise<Pf2eFollowupResultV1> {
   const source = (stampedCard(req.sourceEventId, CHECK_LANE) ??
     stampedCard(req.sourceEventId, CARD_LANE)) as SourceMessage | undefined;
@@ -290,6 +344,8 @@ async function followup(req: Pf2eFollowupV1): Promise<Pf2eFollowupResultV1> {
       alreadyRolled: true,
     };
   }
+  if (typeof laneFlags(source)?.combatant === "string")
+    return creatureDamage(req, source, messageMode);
   const plan = planFor(req, source);
   const author = source._source?.author;
   const whisper = [...(source._source?.whisper ?? source.whisper ?? [])];
@@ -359,10 +415,7 @@ async function followup(req: Pf2eFollowupV1): Promise<Pf2eFollowupResultV1> {
       if (
         hookId === undefined ||
         contextOf(doc).type !== "damage-roll" ||
-        doc.speaker?.actor !== req.actorId ||
-        // One goblin of four: its token's card alone.
-        (laneFlags(source)?.combatant !== undefined &&
-          doc.speaker?.token !== source.speaker?.token)
+        doc.speaker?.actor !== req.actorId
       )
         return;
       disarm();

@@ -1,7 +1,9 @@
 import {
+  foundryGame,
   gameCombats,
   type ActorLike,
   type CombatantLike,
+  type TokenLike,
 } from "../foundry/runtime.js";
 import { RpcError } from "../rpc/errors.js";
 import { FLAG_KEYS, contentsOf, docId, flagValue } from "./upsertShared.js";
@@ -33,3 +35,35 @@ export function fighterOf(
     );
   return { combatant, actor };
 }
+
+/** Rolls currently lending the Gamemaster other targets, and the ones they
+ * have. */
+let lent: { targets: unknown; rolls: number } | null = null;
+
+/**
+ * Runs `roll` with the responder Gamemaster's targets swapped for `token`, or
+ * for nobody, then puts the very same set back: nothing is untargeted, no hook
+ * fires, and the Gamemaster's selection is unchanged after the call. The last
+ * of overlapping rolls puts it back.
+ */
+export async function aimingAt<T>(
+  token: TokenLike | null | undefined,
+  roll: () => Promise<T>,
+): Promise<T> {
+  const user = foundryGame()?.user as { targets?: unknown } | undefined;
+  if (!user) return roll();
+  const loan = (lent ??= { targets: user.targets, rolls: 0 });
+  loan.rolls++;
+  user.targets = new Set(token ? [{ document: token }] : []);
+  try {
+    return await roll();
+  } finally {
+    if (--loan.rolls === 0) {
+      user.targets = loan.targets;
+      lent = null;
+    }
+  }
+}
+
+export const withoutGmTargets = <T>(roll: () => Promise<T>): Promise<T> =>
+  aimingAt(null, roll);
