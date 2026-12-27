@@ -128,7 +128,11 @@ interface FakeCombatant extends Dict {
   defeated: boolean;
 }
 
-const HP = { attributes: { hp: { value: 7, max: 7, effectiveMax: 7 } } };
+const HP = {
+  attributes: {
+    hp: { value: 7, max: 7, effectiveMax: 7, temp: null as number | null },
+  },
+};
 
 let goblin: FakeActor;
 let combat: Dict & {
@@ -304,17 +308,22 @@ describe("a creature's life in combat.state.v1", () => {
     expect(state()).toEqual({
       a: {
         linked: false,
-        life: { hp: 3 },
+        life: { hp: 3, temp: 0 },
         defeated: false,
         lifeMax: { hp: 7 },
       },
       b: {
         linked: false,
-        life: { hp: 7 },
+        life: { hp: 7, temp: 0 },
         defeated: false,
         lifeMax: { hp: 7 },
       },
-      c: { linked: true, life: { hp: 7 }, defeated: false, lifeMax: { hp: 7 } },
+      c: {
+        linked: true,
+        life: { hp: 7, temp: 0 },
+        defeated: false,
+        lifeMax: { hp: 7 },
+      },
     });
   });
 
@@ -384,6 +393,38 @@ describe("a creature's life in combat.sync.v1", () => {
     },
   );
 
+  it.each(["dnd5e", "pf2e"])(
+    "takes the temporary hit points and the others in one update (%s)",
+    async (system) => {
+      world(system);
+      const actor = at("a").actor!;
+      actor.own["system.attributes.hp.temp"] = 5;
+      expect(state().a).toMatchObject({
+        life: { hp: 7, temp: 5 },
+        lifeMax: { hp: 7 },
+      });
+      await apply(
+        request(
+          { a: { life: { hp: 3, temp: 0 } } },
+          { a: { life: { hp: 7, temp: 5 } } },
+        ),
+      );
+      expect(actor.updates).toEqual([
+        { "system.attributes.hp.value": 3, "system.attributes.hp.temp": 0 },
+      ]);
+      expect(state().a.life).toEqual({ hp: 3, temp: 0 });
+      // Given back, above the maximum of the others; empty is 0.
+      await apply(
+        request(
+          { a: { life: { hp: 7, temp: 9 } }, b: { life: { hp: 7, temp: 0 } } },
+          { a: { life: { hp: 3, temp: 0 } } },
+        ),
+      );
+      expect(state().a.life).toEqual({ hp: 7, temp: 9 });
+      expect(at("b").actor!.updates).toEqual([]);
+    },
+  );
+
   it("writes the world's Actor for a linked token", async () => {
     await apply(request({ c: { life: { hp: 4 } } }));
     expect(goblin.updates).toEqual([{ "system.attributes.hp.value": 4 }]);
@@ -448,7 +489,7 @@ describe("a creature's life in combat.sync.v1", () => {
   it("shows Foundry's own value when the update was refused", async () => {
     at("a").actor!.refuses = true;
     await apply(request({ a: { life: { hp: 2 } } }));
-    expect(state().a.life).toEqual({ hp: 7 });
+    expect(state().a.life).toMatchObject({ hp: 7 });
   });
 
   it("says nothing new for a request that carries none", () => {
@@ -461,7 +502,8 @@ describe("a creature's life in combat.sync.v1", () => {
     [{ life: { hp: -1 } }],
     [{ life: { hp: 1.5 } }],
     [{ life: { hp: 1_000_001 } }],
-    [{ life: { temp: 1 } }],
+    [{ life: { shield: 1 } }],
+    [{ life: { temp: -1 } }],
     [{ life: 3 }],
     [{ defeated: "yes" }],
     [{ states: ["prone"] }],
@@ -763,7 +805,7 @@ describe("a creature's states", () => {
     const alone = combatStateV1Snapshot();
     expect(alone.combats[0].written!.combatants).toHaveLength(64);
     expect(JSON.stringify(alone)).not.toContain("states");
-    expect(alone.combats[0].combatants[0].life).toEqual({ hp: 7 });
+    expect(alone.combats[0].combatants[0].life).toMatchObject({ hp: 7 });
   });
 });
 
@@ -784,7 +826,7 @@ describe("reading while a request is applied", () => {
     release();
     await Promise.all([run, reading]);
     expect(seen!.combats[0].appliedSequence).toBe(1);
-    expect(seen!.combats[0].combatants[0].life).toEqual({ hp: 3 });
+    expect(seen!.combats[0].combatants[0].life).toMatchObject({ hp: 3 });
   });
 
   it("does not wait for ever, nor after a request that failed", async () => {

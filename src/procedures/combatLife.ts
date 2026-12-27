@@ -32,9 +32,10 @@ import {
  */
 
 /** Gauge by gauge, those the creature has. `hp` is also Knight's `sante`, a
- * bande's cohesion included. */
+ * bande's cohesion included; `temp`, the temporary hit points, 0 for none. */
 export interface CombatLifeV1 {
   hp?: number;
+  temp?: number;
   armour?: number;
   energy?: number;
 }
@@ -47,15 +48,17 @@ export interface CombatFighterV1 {
   states?: CombatStatesV1;
 }
 
-export const GAUGES = ["hp", "armour", "energy"] as const;
+export const GAUGES = ["hp", "temp", "armour", "energy"] as const;
 type Gauge = (typeof GAUGES)[number];
 
 const MAX_LIFE = 1_000_000;
 
-/** Where a gauge is stored, and its prepared maximum. */
-type Pools = Partial<Record<Gauge, { value: string; max: string }>>;
+/** Where a gauge is stored, and its prepared maximum when it has one. */
+type Pools = Partial<Record<Gauge, { value: string; max?: string }>>;
 
 const pool = (name: string) => ({ value: `${name}.value`, max: `${name}.max` });
+/** Stored empty as often as 0: the same thing, and always said. */
+const TEMP = { value: "attributes.hp.temp" };
 const SANTE = pool("sante");
 const ARMOUR = pool("armure");
 const ENERGY = pool("energie");
@@ -71,9 +74,10 @@ const CREATURES: Record<string, Record<string, Pools>> = {
         // Prepared: `max + tempmax`.
         max: "attributes.hp.effectiveMax",
       },
+      temp: TEMP,
     },
   },
-  pf2e: { npc: { hp: pool("attributes.hp") } },
+  pf2e: { npc: { hp: pool("attributes.hp"), temp: TEMP } },
   knight: {
     pnj: { hp: SANTE, armour: ARMOUR, energy: ENERGY },
     creature: { hp: SANTE, armour: ARMOUR, energy: ENERGY },
@@ -104,8 +108,8 @@ function poolsOf(actor: ActorLike | null | undefined): Pools | undefined {
   if (!actor || !pools) return undefined;
   return Object.fromEntries(
     Object.entries(pools).filter(
-      ([, { value }]) =>
-        hasPath(actor.system, value) &&
+      ([gauge, { value }]) =>
+        (gauge === "temp" || hasPath(actor.system, value)) &&
         valueAt(actor.system, `options.${value.split(".")[0]}`) !== false,
     ),
   );
@@ -118,7 +122,9 @@ function gauges(actor: ActorLike, pools: Pools, of: "value" | "max") {
   const life: CombatLifeV1 = {};
   for (const gauge of GAUGES) {
     const path = pools[gauge]?.[of];
-    const value = path === undefined ? undefined : finiteAt(actor.system, path);
+    if (path === undefined) continue;
+    const value =
+      finiteAt(actor.system, path) ?? (gauge === "temp" ? 0 : undefined);
     if (value !== undefined) life[gauge] = whole(value);
   }
   return Object.keys(life).length ? life : undefined;
