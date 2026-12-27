@@ -370,6 +370,8 @@ describe("ProcedureRegistry", () => {
     const dnd = new ProcedureRegistry();
     registerBuiltinProcedures(dnd);
     expect(dnd.unsupported()).toEqual({
+      "dnd5e.attack.v1":
+        "dnd5e unknown on Foundry unknown; requires dnd5e 6.0.0 or a later 6.x on Foundry 14 or later",
       "dnd5e.resources.v1":
         "dnd5e unknown on Foundry unknown; requires dnd5e 6.0.0 or a later 6.x on Foundry 14 or later",
     });
@@ -384,12 +386,18 @@ describe("ProcedureRegistry", () => {
       const registry = new ProcedureRegistry();
       registerBuiltinProcedures(registry);
       expect(registry.capabilities(), version).toEqual(
-        ["dnd5e.resources.v1", ...MODERN_CAPABILITIES].sort(),
+        [
+          "dnd5e.attack.v1",
+          "dnd5e.resources.v1",
+          ...MODERN_CAPABILITIES,
+        ].sort(),
       );
       expect(registry.isSignedOnly("dnd5e.resources.v1"), version).toBe(true);
+      expect(registry.isSignedOnly("dnd5e.attack.v1"), version).toBe(true);
       expect(registry.mutations(), version).toEqual([
         "actor.image.v1",
         "combat.sync.v1",
+        "dnd5e.attack.v1",
         "dnd5e.resources.v1",
         ...JOURNAL_MUTATIONS,
       ]);
