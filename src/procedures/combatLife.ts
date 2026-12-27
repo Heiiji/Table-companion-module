@@ -145,14 +145,17 @@ export function fighterState(c: CombatantLike): {
   if (!actor || !life) return null;
   const lifeMax = gauges(actor, pools, "max");
   return {
-    // Without a token, the combatant is the world's Actor itself.
-    linked: !c.token || c.token.actorLink === true,
+    linked: isLinked(c),
     life,
     defeated: isDefeated(c),
     ...(agentReadsStates() && { states: creatureStates(actor) }),
     ...(lifeMax && { lifeMax }),
   };
 }
+
+/** Whether the combatant is the world's Actor itself: a linked token, or none. */
+export const isLinked = (c: CombatantLike): boolean =>
+  !c.token || c.token.actorLink === true;
 
 /** The status counts too: a damage card of Knight sets it and leaves
  * `defeated` as it was. */

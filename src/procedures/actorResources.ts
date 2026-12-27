@@ -20,6 +20,11 @@ import {
   type KnightSheetV1,
 } from "./knightSheet.js";
 import {
+  currentStatuses,
+  statusesValue,
+  writeStatuses,
+} from "./knightStates.js";
+import {
   LIVE_HEADER_KEYS,
   docId,
   alreadyApplied,
@@ -68,6 +73,11 @@ import {
  * the same way: one moved in Foundry first refuses the whole request with
  * `base_conflict`.
  *
+ * It may carry `conditions`, on any Actor type: the full set of the statuses
+ * (`knightStates.ts`) the sheet holds; empty clears them, absent leaves
+ * Foundry's alone. `base.conditions` guards them as the values. One that does
+ * not take is reported `condition_unavailable:<id>`.
+ *
  * A PC request may instead carry `wear` (deploy or fold the armour) with
  * `previousWear`, the effective wear the app last saw: a compare-and-set that
  * refuses with `wear_conflict` when Foundry moved it first, while a capacity
@@ -109,11 +119,13 @@ type ActorType = "knight" | keyof typeof NPC_POOLS;
 export interface KnightActorResourcesV1 extends LiveHeaderV1<ActorType> {
   sequence: number;
   resources: Partial<Record<ResourceKey, number>>;
+  conditions?: string[];
   name?: string;
   previousName?: string;
   sheet?: KnightSheetV1;
   base?: {
     resources?: Partial<Record<ResourceKey, number>>;
+    conditions?: string[];
     sheet?: KnightSheetV1;
   };
   wear?: Wear;
@@ -155,6 +167,7 @@ export function validateKnightActorResourcesV1(
     ...LIVE_HEADER_KEYS,
     "sequence",
     "resources",
+    "conditions",
     "name",
     "previousName",
     "sheet",
@@ -169,28 +182,43 @@ export function validateKnightActorResourcesV1(
   const type = header.actorType;
   if (p.reclaim !== undefined && p.reclaim !== true)
     invalid("reclaim must be true when present");
-  if (p.reclaim && (p.sheet !== undefined || p.wear !== undefined))
-    invalid("reclaim never rides with sheet or wear");
+  if (
+    p.reclaim &&
+    (p.sheet !== undefined ||
+      p.wear !== undefined ||
+      p.conditions !== undefined)
+  )
+    invalid("reclaim never rides with sheet, wear or conditions");
   if (p.sheet !== undefined && type !== "knight")
     invalid(`sheet is not written on a ${type}`);
   if (p.sheet !== undefined && p.wear !== undefined)
     invalid("sheet never rides with wear");
   const resources = resourceValues(p.resources, "resources", type);
+  const conditions =
+    p.conditions === undefined
+      ? undefined
+      : statusesValue(p.conditions, "conditions");
   const sheet =
     p.sheet === undefined ? undefined : parseKnightSheet(p.sheet, "sheet");
   const b =
     p.base === undefined
       ? undefined
-      : record(p.base, "base", ["resources", "sheet"]);
+      : record(p.base, "base", ["resources", "conditions", "sheet"]);
+  if (b?.conditions !== undefined && conditions === undefined)
+    invalid("base.conditions needs conditions");
   const base =
     b === undefined
       ? undefined
       : {
-          ...(b.resources === undefined && b.sheet !== undefined
+          ...(b.resources === undefined &&
+          (b.sheet !== undefined || b.conditions !== undefined)
             ? {}
             : {
                 resources: resourceValues(b.resources, "base.resources", type),
               }),
+          ...(b.conditions === undefined
+            ? {}
+            : { conditions: statusesValue(b.conditions, "base.conditions") }),
           ...(b.sheet === undefined
             ? {}
             : { sheet: parseKnightSheet(b.sheet, "base.sheet") }),
@@ -226,23 +254,29 @@ export function validateKnightActorResourcesV1(
         "previousWear must be armure, ascension, guardian or tenueCivile",
       );
     // The meters wait for the wear to land: Foundry's maxima follow the gear.
-    if (Object.keys(resources).length > 0 || base !== undefined)
-      invalid("wear carries no resources nor base");
+    if (
+      Object.keys(resources).length > 0 ||
+      base !== undefined ||
+      conditions !== undefined
+    )
+      invalid("wear carries no resources, conditions nor base");
   }
   if (
     !p.reclaim &&
     Object.keys(resources).length === 0 &&
     name === undefined &&
     p.wear === undefined &&
-    sheet === undefined
+    sheet === undefined &&
+    conditions === undefined
   )
     invalid(
-      "resources needs at least one value, a name, a wear or a sheet field",
+      "resources needs at least one value, a name, a wear, conditions or a sheet field",
     );
   return {
     ...header,
     sequence: liveSequence(p),
     resources,
+    ...(conditions === undefined ? {} : { conditions }),
     ...(name === undefined ? {} : { name }),
     ...(previousName === undefined ? {} : { previousName }),
     ...(sheet === undefined ? {} : { sheet }),
@@ -365,6 +399,7 @@ export const actorResourcesV1: Procedure = async (payload) => {
     req,
     req.base,
     (field) => {
+      if (field === "conditions") return [...currentStatuses(actor)].sort();
       if (field.startsWith("sheet."))
         return currentSheetValue(actor.system, field);
       const path = pathOf(field);
@@ -412,23 +447,38 @@ export const actorResourcesV1: Procedure = async (payload) => {
   // appliedRevision is what refuses an older sequence arriving later
   // (stale_revision). `contentDigest` lives in the flag only; the returned
   // result keeps the shape the backend decodes strictly.
-  // Without a name, a wear or a sheet the digest stays the one older flags
-  // recorded.
+  // Without a name, a wear, conditions or a sheet the digest stays the one
+  // older flags recorded.
   const contentDigest = await canonicalDigest(
-    req.name === undefined && req.wear === undefined && req.sheet === undefined
+    req.name === undefined &&
+      req.wear === undefined &&
+      req.sheet === undefined &&
+      req.conditions === undefined
       ? req.resources
       : {
           resources: req.resources,
+          ...(req.conditions === undefined
+            ? {}
+            : { conditions: [...req.conditions].sort() }),
           ...(req.name === undefined ? {} : { name: req.name }),
           ...(req.wear === undefined ? {} : { wear: req.wear }),
           ...(req.sheet === undefined ? {} : { sheet: req.sheet }),
         },
   );
+  const wanted = req.conditions && new Set(req.conditions);
+  const held = currentStatuses(actor);
   if (
     Object.keys(patch).length === 0 &&
+    (!wanted ||
+      (wanted.size === held.size && [...wanted].every((id) => held.has(id)))) &&
     stored?.flag.contentDigest === contentDigest
   )
     return result;
+  // Before the update that carries the flag, as the Fifth Edition's: a failure
+  // between them leaves the sequence unrecorded, and the retry finishes.
+  if (wanted)
+    for (const id of await writeStatuses(actor, wanted))
+      warnings.push(`condition_unavailable:${id}`);
   const flagKey = `flags.${MODULE_ID}.${FLAG_KEYS.actorResources}`;
   const record = {
     ...result,
@@ -439,6 +489,7 @@ export const actorResourcesV1: Procedure = async (payload) => {
       : { gloryLineId: sheet.gloryLineId }),
     // What Foundry holds once this update lands, for the next base compare.
     written: writtenFields(req, (field) => {
+      if (field === "conditions") return [...currentStatuses(actor)].sort();
       if (field.startsWith("sheet.")) return sheet.written[field];
       const path = pathOf(field);
       if (path === undefined) return undefined;

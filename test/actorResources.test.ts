@@ -1407,7 +1407,7 @@ describe("actor.resources.v1 sheet validation", () => {
     ],
     [
       { sheet: undefined, base: undefined },
-      "resources needs at least one value, a name, a wear or a sheet field",
+      "resources needs at least one value, a name, a wear, conditions or a sheet field",
     ],
   ])("refuses %j: %s", async (overrides, message) => {
     const req = sheetOnly(overrides);
@@ -2079,5 +2079,110 @@ describe("actor.resources.v1 sheet", () => {
       expect(written(actor)).toMatchObject({ "sheet.gloryCurrent": 200 });
       expect(flag(actor)).not.toHaveProperty("gloryLineId");
     });
+  });
+});
+
+describe("actor.resources.v1 conditions", () => {
+  /** An Actor with Foundry's own toggle; `immune` takes none of them. */
+  function wearing(statuses: string[], immune: string[] = []) {
+    const actor = boundActor() as FakeActor & {
+      toggleStatusEffect: (id: string, o: { active: boolean }) => Promise<void>;
+    };
+    let effects: Record<string, unknown>[] = statuses.map((id) => ({
+      statuses: new Set([id]),
+    }));
+    const toggled: string[] = [];
+    Object.defineProperty(actor, "effects", {
+      get: () => ({ contents: effects }),
+    });
+    actor.toggleStatusEffect = async (id, { active }) => {
+      toggled.push(`${id} ${active}`);
+      if (immune.includes(id)) return;
+      effects = effects.filter((e) => !(e.statuses as Set<string>).has(id));
+      if (active) effects.push({ statuses: new Set([id]) });
+    };
+    stubFoundry([actor]);
+    return { actor, toggled };
+  }
+  const only = (over: Partial<KnightActorResourcesV1>) => ({
+    ...withoutResources(),
+    ...over,
+  });
+
+  it("brings the Actor to the whole set, then records it with the flag", async () => {
+    const { actor, toggled } = wearing(["choc", "peur"]);
+    await apply(
+      only({
+        conditions: ["immobilisation", "choc"],
+        base: { conditions: ["choc", "peur"] },
+      }),
+    );
+    expect(toggled.sort()).toEqual(["immobilisation true", "peur false"]);
+    expect(actor.updates).toHaveLength(1);
+    // The same again under a new number: nothing to write.
+    await apply(only({ sequence: 8, conditions: ["choc", "immobilisation"] }));
+    expect(actor.updates).toHaveLength(1);
+    // Not when one was swapped for another in Foundry since.
+    await actor.toggleStatusEffect("choc", { active: false });
+    await actor.toggleStatusEffect("peur", { active: true });
+    await apply(only({ sequence: 9, conditions: ["choc", "immobilisation"] }));
+    expect(toggled.slice(4).sort()).toEqual(["choc true", "peur false"]);
+    toggled.length = 2;
+    await apply(only({ sequence: 10, conditions: [] }));
+    expect(toggled.slice(2).sort()).toEqual([
+      "choc false",
+      "immobilisation false",
+    ]);
+  });
+
+  it("leaves them alone when it does not name them", async () => {
+    const { toggled } = wearing(["choc"]);
+    await apply(request());
+    expect(toggled).toEqual([]);
+  });
+
+  it("refuses the whole request when one moved in Foundry first", async () => {
+    const { actor, toggled } = wearing(["choc"]);
+    await expect(
+      apply(only({ conditions: ["peur"], base: { conditions: [] } })),
+    ).rejects.toMatchObject({ code: "base_conflict" });
+    expect(actor.updates).toEqual([]);
+    expect(toggled).toEqual([]);
+  });
+
+  it("says which did not take", async () => {
+    wearing([], ["choc"]);
+    expect(await apply(only({ conditions: ["choc", "peur"] }))).toMatchObject({
+      warnings: ["condition_unavailable:choc"],
+    });
+  });
+
+  it.each([
+    [{ conditions: ["dead"] }, "unknown status id"],
+    [{ conditions: ["choc", "choc"] }, "duplicate id"],
+    [{ conditions: "choc" }, "must be an array"],
+    [
+      { name: "A", base: { conditions: [] } },
+      "base.conditions needs conditions",
+    ],
+    [
+      { conditions: [], wear: "armure", previousWear: "guardian" },
+      "wear carries no resources, conditions nor base",
+    ],
+    [
+      { conditions: [], reclaim: true },
+      "reclaim never rides with sheet, wear or conditions",
+    ],
+  ])("refuses %j", (over, message) => {
+    expect(() => validateKnightActorResourcesV1(only(over as never))).toThrow(
+      message,
+    );
+  });
+
+  it("takes them on every Actor type", () => {
+    for (const actorType of ["pnj", "creature", "bande", "vehicule"] as const)
+      expect(
+        validateKnightActorResourcesV1(only({ actorType, conditions: [] })),
+      ).toMatchObject({ conditions: [] });
   });
 });

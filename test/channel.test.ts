@@ -29,6 +29,7 @@ import {
   CAP_BINDING_TAKEOVER,
   CAP_KNIGHT_SHEET_GLORY,
   CAP_KNIGHT_SHEET_WRITES,
+  CAP_KNIGHT_STATES,
   CAP_WRITE_BASE,
   CAP_DND5E_RULES_MODERN,
   CAP_PF2E_NPC_WRITES,
@@ -1377,6 +1378,7 @@ describe("Channel response signing", () => {
     expect(both).toContain(CAP_KNIGHT_SHEET_WRITES);
     // The unspent Glory rides the sheet group: advertised exactly with it.
     expect(both).toContain(CAP_KNIGHT_SHEET_GLORY);
+    expect(both).toContain(CAP_KNIGHT_STATES);
     for (const one of [["actor.resources.v1"], ["knight.statistics.v1"]]) {
       expect(capsWith(one)).not.toContain(CAP_KNIGHT_SHEET_WRITES);
       expect(capsWith(one)).not.toContain(CAP_KNIGHT_SHEET_GLORY);

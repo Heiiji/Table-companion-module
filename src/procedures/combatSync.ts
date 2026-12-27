@@ -3,6 +3,7 @@ import {
   writeFighter,
   type CombatFighterV1,
 } from "./combatLife.js";
+import { appFighters, appTurnAt, appTurnsBetween } from "./combatGangs.js";
 import { writeEffects, type CombatStatesV1 } from "./combatStates.js";
 import { parseCustomStates, type Pf2eCustomStateV1 } from "./pf2eStates.js";
 import { MODULE_ID } from "../constants.js";
@@ -738,6 +739,10 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
   // the one before).
   const round = combat.round ?? 0;
   const order = (combat.turns ?? []).map(docId);
+  const playing =
+    combat.turn == null
+      ? undefined
+      : appTurnAt(combat.turns ?? [], combat.turn);
   const queue =
     combat.turn == null
       ? []
@@ -753,8 +758,11 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
     } else unkeyed.set(docId(c), c);
   }
   const wanted = new Set(req.combatants.map((c) => c.key));
+  // Another token of a gang already in the fight is nobody's to remove: the
+  // app does not see it.
+  const seen = new Set(appFighters(combat.turns ?? []));
   const removals = [...existing]
-    .filter(([key]) => !wanted.has(key))
+    .filter(([key, c]) => !wanted.has(key) && (seen.has(c) || !c.tokenId))
     .map(([, c]) => docId(c));
   const usedTokens = new Set(
     contentsOf(combat.combatants)
@@ -856,6 +864,7 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
   );
   for (const key of refused) warnings.push(`combatant_refused:${key}`);
   const activeRefused = refused.has(req.activeKey ?? undefined);
+  const heldKey = (playing && keyById.get(docId(playing))) ?? null;
   // A Combat without an active combatant (not started, or a write that stopped
   // halfway) has no turn of its own to keep.
   const keepsTurn =
@@ -863,8 +872,12 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
     queue.length > 0 &&
     (activeDeleted ||
       activeRefused ||
+      // A gang plays again: to the app, the turn before goes on.
+      (playing !== undefined &&
+        docId(playing) !== queue[0] &&
+        turnValue({ round, activeKey: heldKey }) === turnValue(asked)) ||
       foundryKeeps(
-        turnValue({ round, activeKey: keyById.get(queue[0]) ?? null }),
+        turnValue({ round, activeKey: heldKey }),
         turnValue(asked),
         written ? turnValue(written) : undefined,
         req.base && turnValue(req.base),
@@ -876,8 +889,8 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
       .find((index) => index >= 0);
     turn = held ?? turn;
   } else if (req.activeKey !== null) {
-    const index = turns.findIndex(
-      (c) => flagValue(c, FLAG_KEYS.combatantKey) === req.activeKey,
+    const index = appFighters(turns).findIndex(
+      (c) => c && flagValue(c, FLAG_KEYS.combatantKey) === req.activeKey,
     );
     if (index >= 0) turn = index;
     else warnings.push("active_combatant_missing");
@@ -889,7 +902,7 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
     ...asked,
     ...(activeRefused && {
       round: keepsTurn ? round : req.round,
-      activeKey: turn === null ? null : (keyOf(turns[turn]) ?? null),
+      activeKey: turn === null ? null : keyAt(turn),
     }),
     combatants: asked.combatants
       .filter((c) => !refused.has(c.key))
@@ -916,6 +929,10 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
     appliedDigest: digest,
     warnings,
   };
+  const keyAt = (index: number): string | null => {
+    const fighter = appTurnAt(turns, index);
+    return (fighter && keyOf(fighter)) ?? null;
+  };
   // The mark of this request, or of a turn on the way to it: `left` turns
   // short, under a lower number, so that a run cut there is finished by the next.
   const mark = (at?: { round: number; turn: number; left: number }): Dict => ({
@@ -929,7 +946,7 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
             written: {
               ...shownValues(),
               round: at.round,
-              activeKey: keyOf(turns[at.turn]) ?? null,
+              activeKey: keyAt(at.turn),
             },
           }
         : { written: shownValues() }),
@@ -948,7 +965,13 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
         queue
           .map((id) => turns.findIndex((c) => docId(c) === id))
           .find((index) => index >= 0) ?? turn;
-      const ahead = turnsBetween(combat, [round, held], [toRound, turn]);
+      const to: [number, number] = [toRound, turn];
+      const ahead = turnsBetween(combat, [round, held], to);
+      const counted = (from: [number, number]) =>
+        ahead >= 1 && ahead <= turns.length
+          ? appTurnsBetween(turns, from, to)
+          : ahead;
+      const steps = counted([round, held]);
       if (ahead !== 0 && combat.turn !== held)
         await combat.update({ turn: held }, { turnEvents: false });
       // A whole round at most: after a longer absence the turn is only set. So
@@ -956,13 +979,13 @@ async function applyCombatSync(payload: unknown): Promise<CombatSyncResultV1> {
       if (
         ahead >= 1 &&
         ahead <= turns.length &&
-        (ahead === 1 || req.sequence - ahead >= landed) &&
+        (steps === 1 || req.sequence - steps >= landed) &&
         combat.active &&
         combat.nextTurn
       ) {
         const target = docId(turns[turn]);
         const end = await playTurns(combat, toRound, target, (r, t, left) =>
-          mark({ round: r, turn: t, left }),
+          mark({ round: r, turn: t, left: left && counted([r, t]) }),
         );
         if (end === "arrived") return result;
         // The Gamemaster's own move stands: the app reads that it differs.

@@ -110,6 +110,7 @@ const condition5e = (id: string): Dict => ({
   id,
   type: "condition",
   system: { type: id },
+  statuses: new Set([id]),
 });
 
 const VALUED = new Set(["frightened", "sickened", "drained"]);
@@ -591,16 +592,33 @@ describe("a creature's states", () => {
     expect(statesOf("a")).toEqual({ prone: 1 });
   });
 
-  it("says none for Knight, and nothing to a backend that does not read them", async () => {
-    world("knight", "bande", { sante: { value: 5, max: 5 } });
-    expect(state5("a")).toMatchObject({ life: { hp: 5 } });
-    expect(state5("a")).not.toHaveProperty("states");
-    world();
+  it("says nothing to a backend that does not read them", async () => {
     await apply(request({ a: { life: { hp: 7 }, states: { prone: 1 } } }));
     setAgentReadsStates(false);
     const read = JSON.stringify(combatStateV1Snapshot());
     expect(read).toContain("life");
     expect(read).not.toMatch(/states|automation|effectsKey/);
+  });
+
+  it("puts one creature alone under Knight's statuses, there or not", async () => {
+    world("knight", "creature", { sante: { value: 5, max: 5 } });
+    const worn = (...statuses: string[]) => ({ statuses: new Set(statuses) });
+    at("a").actor!.ownEffects = [
+      worn("choc"),
+      worn("peur", "lumiere"),
+      worn("dead"),
+      { ...worn("barrage"), disabled: true },
+    ];
+    expect(statesOf("a")).toEqual({ choc: 1 });
+    expect(statesOf("b")).toEqual({});
+    await apply(
+      request(
+        { b: { states: { immobilisation: 1, choc: 1 } } },
+        { b: { states: {} } },
+      ),
+    );
+    expect(statesOf("b")).toEqual({ immobilisation: 1, choc: 1 });
+    expect(goblin.ownEffects).toBeUndefined();
   });
 
   it("puts to sleep one goblin alone (Fifth Edition)", async () => {

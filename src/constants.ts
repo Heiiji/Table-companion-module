@@ -194,6 +194,10 @@ export const CAP_BINDING_RECLAIM = "bindingReclaimV2";
  * NOT a procedure name — it has no handler. */
 export const CAP_KNIGHT_SHEET_WRITES = "knightSheetWritesV1";
 
+/** Capability token advertised exactly with `CAP_KNIGHT_SHEET_WRITES`:
+ * `actor.resources.v1` accepts `conditions`, the statuses of the sheet. */
+export const CAP_KNIGHT_STATES = "knightStatesV1";
+
 /** Capability token advertised exactly with `CAP_KNIGHT_SHEET_WRITES`: this
  * build accepts `sheet.gloryCurrent` (the unspent Glory, written as one
  * « other expense » line the lane owns) on `actor.resources.v1`. Apps send it

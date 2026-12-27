@@ -9,6 +9,7 @@ import {
   MAX_EXHAUSTION,
   currentConditions,
 } from "./dnd5eResources.js";
+import { KNIGHT_STATUSES, currentStatuses } from "./knightStates.js";
 import {
   PF2E_CONDITION_SLUGS,
   conditionWrites,
@@ -28,7 +29,7 @@ import { finiteAt, record } from "./upsertShared.js";
  * token of it. The writers are the systems' own lanes'.
  */
 
-/** By key, 1 for a state without a value. */
+/** By key, 1 for a state without a value, as all of Knight's. */
 export type CombatStatesV1 = Record<string, number>;
 
 const EXHAUSTION = "exhaustion";
@@ -48,6 +49,8 @@ function knownStates(): ReadonlySet<string> {
       );
     case "pf2e":
       return new Set<string>(PF2E_CONDITION_SLUGS);
+    case "knight":
+      return new Set<string>(KNIGHT_STATUSES);
     default:
       return new Set();
   }
@@ -75,6 +78,10 @@ export function agentReadsStates(): boolean {
 export function creatureStates(actor: ActorLike): CombatStatesV1 {
   if (systemId() === "pf2e") return freeConditions(actor);
   const held: CombatStatesV1 = {};
+  if (systemId() === "knight") {
+    for (const id of currentStatuses(actor)) held[id] = 1;
+    return held;
+  }
   for (const id of currentConditions(actor)) held[id] = 1;
   const level = finiteAt(actor.system, "attributes.exhaustion") ?? 0;
   if (level >= 1 && knownStates().has(EXHAUSTION))

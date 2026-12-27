@@ -15,6 +15,7 @@ import {
   CAP_COMBAT_SYNC_PF2E,
   CAP_KNIGHT_SHEET_GLORY,
   CAP_KNIGHT_SHEET_WRITES,
+  CAP_KNIGHT_STATES,
   CAP_WRITE_BASE,
   WRITE_BASE_PROCEDURES,
   CAP_DND5E_RULES_MODERN,
@@ -306,7 +307,11 @@ export class Channel {
       caps.includes("actor.resources.v1") &&
       caps.includes("knight.statistics.v1")
     )
-      caps.push(CAP_KNIGHT_SHEET_WRITES, CAP_KNIGHT_SHEET_GLORY);
+      caps.push(
+        CAP_KNIGHT_SHEET_WRITES,
+        CAP_KNIGHT_SHEET_GLORY,
+        CAP_KNIGHT_STATES,
+      );
     // The armour kind rides the items lane the same way.
     if (caps.includes("actor.items.v1"))
       caps.push(CAP_ACTOR_ITEMS_ARMOUR, CAP_ACTOR_ITEMS_WEAPON_DETAILS);

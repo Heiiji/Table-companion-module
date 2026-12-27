@@ -15,6 +15,7 @@ import {
   isFighter,
   type CombatLifeV1,
 } from "./combatLife.js";
+import { appFighters, appTurnAt } from "./combatGangs.js";
 import {
   agentReadsStates,
   combatAutomation,
@@ -172,16 +173,18 @@ function combatState(
   const ordered = combat.turns?.length
     ? combat.turns
     : contentsOf(combat.combatants);
-  const combatants = ordered
-    .map(combatantState)
-    .filter((c): c is CombatantStateV1 => c !== null);
+  const combatants = appFighters(ordered)
+    .map((c) => c && combatantState(c))
+    .filter((c): c is CombatantStateV1 => !!c);
   if (combatants.length > MAX_COMBATANTS) {
     combatants.length = MAX_COMBATANTS;
     cut();
   }
-  const current =
+  const playing =
     combat.combatant ??
     (combat.turn != null ? combat.turns?.[combat.turn] : undefined);
+  const place = ordered.findIndex((c) => docId(c) === docId(playing ?? {}));
+  const current = place < 0 ? playing : appTurnAt(ordered, place);
   const sequence = sync.appliedRevision;
   const written = readableWritten(combat);
   return {

@@ -2004,3 +2004,156 @@ describe("turns played in Pathfinder 2e", () => {
     }
   });
 });
+
+describe("a Knight gang of linked tokens", () => {
+  const GANG = "actorGang0000001";
+  const actor = {
+    type: "bande",
+    system: { sante: { value: 250, max: 250 } },
+    effects: { contents: [] },
+  };
+  const combat = () => combats[0] as PlayedCombat;
+  const goblinOf = (c: FakeCombat) =>
+    c.list.find((held) => held.name === "Goblin")!;
+  const token = (name: string, initiative: number, over: Dict = {}): Dict => ({
+    id: newId("cbt"),
+    name,
+    initiative,
+    actorId: GANG,
+    tokenId: newId("tok"),
+    token: { actorLink: true },
+    actor,
+    flags: {},
+    ...over,
+  });
+  let sequence = 0;
+  const to = (activeKey: string, round = 1, over: Partial<CombatSyncV1> = {}) =>
+    apply(request({ sequence: ++sequence, activeKey, round, ...over }));
+  const flag = () => (combat().flags[MODULE_ID] as Dict).combatSync as Dict;
+
+  /** Foundry's order: Hero, Rank 2, Dragon, Rank 3, Goblin (the app's own). */
+  async function play(over: Dict = {}) {
+    stub({ made: PlayedCombat });
+    vi.stubGlobal("Hooks", {
+      on: (name: string, fn: (...args: unknown[]) => void) => {
+        listeners.set(listeners.size + 1, [name, fn, false]);
+        return listeners.size;
+      },
+      off: (_name: string, which: number) => listeners.delete(which),
+    });
+    listeners.clear();
+    sequence = 0;
+    await to("hero");
+    Object.assign(
+      goblinOf(combat()),
+      token("Goblin", 8, { flags: goblinOf(combat()).flags, ...over }),
+    );
+    combat().list.push(
+      ...([
+        token("Rank 2", 15, over),
+        token("Rank 3", 10, over),
+      ] as unknown as FakeCombatant[]),
+    );
+    combat().setupTurns();
+  }
+  const shown = () => {
+    const state = combatStateV1Snapshot().combats[0];
+    return {
+      names: state.combatants.map((c) => c.name),
+      active: state.combatants.find((c) => c.id === state.activeCombatantId)
+        ?.name,
+    };
+  };
+
+  it("is one fighter, whose turn is its first token's", async () => {
+    await play();
+    expect(shown()).toEqual({
+      names: ["Hero", "Goblin", "Dragon"],
+      active: "Hero",
+    });
+    await to("goblin");
+    expect(combat().turn).toBe(1);
+    expect(shown().active).toBe("Goblin");
+    await to("dragon");
+    expect(combat().turn).toBe(2);
+    // The Gamemaster goes on: the gang's other tokens change nothing.
+    await combat().nextTurn();
+    expect(shown().active).toBe("Dragon");
+    await combat().nextTurn();
+    expect(shown().active).toBe("Dragon");
+    await combat().nextTurn();
+    expect(shown().active).toBe("Hero");
+  });
+
+  it("has its other tokens passed one by one, under numbers the app gave", async () => {
+    await play();
+    await to("goblin");
+    await to("dragon");
+    combat().seen.length = 0;
+    const marks: unknown[] = [];
+    const update = combat().update.bind(combat());
+    combat().update = async (changes, options) => {
+      await update(changes, options);
+      const { appliedRevision, written } = flag() as {
+        appliedRevision: number;
+        written: { round: number; activeKey: string };
+      };
+      marks.push([appliedRevision, written.round, written.activeKey]);
+    };
+    await to("hero", 2);
+    expect(combat()).toMatchObject({ round: 2, turn: 0 });
+    expect(combat().seen).toEqual([
+      "end Dragon",
+      "start Rank 3 r1",
+      "end Rank 3",
+      "start Goblin r1",
+      "end Goblin",
+      "start Hero r2",
+    ]);
+    expect(marks).toEqual([
+      [3, 1, "dragon"],
+      [3, 1, "dragon"],
+      [4, 2, "hero"],
+    ]);
+  });
+
+  it("leaves Foundry on another of its tokens when the app moves no turn", async () => {
+    await play();
+    await to("goblin");
+    await to("dragon");
+    await combat().nextTurn();
+    await to("dragon", 1, {
+      base: {
+        appliedSequence: sequence,
+        round: 1,
+        activeKey: "dragon",
+        combatants: request().combatants.map(
+          ({ key, name, initiative, hidden }) => ({
+            key,
+            name,
+            initiative: Math.floor(initiative!),
+            hidden,
+          }),
+        ),
+      },
+    });
+    expect(combat()).toMatchObject({ round: 1, turn: 3 });
+    expect(flag()).toMatchObject({ written: { activeKey: "dragon" } });
+  });
+
+  it("stays the one the app knows when the order changes, and loses no token", async () => {
+    await play();
+    const third = combat().list.find((c) => c.name === "Rank 3")!;
+    third.flags = { [MODULE_ID]: { key: "from-another-day" } };
+    goblinOf(combat()).initiative = 20;
+    combat().setupTurns();
+    expect(shown().names).toEqual(["Goblin", "Hero", "Dragon"]);
+    await to("hero");
+    expect(combat().list).toHaveLength(5);
+  });
+
+  it("is as many gangs as it has unlinked tokens", async () => {
+    await play({ token: { actorLink: false } });
+    expect(shown().names).toHaveLength(5);
+  });
+});

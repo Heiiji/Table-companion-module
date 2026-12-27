@@ -584,7 +584,7 @@ describe("actor.resources.v1 reclaim validation", () => {
         sheet: { gloryTotal: 1 },
         base: { sheet: { gloryTotal: 0 } },
       },
-      "reclaim never rides with sheet or wear",
+      "reclaim never rides with sheet, wear or conditions",
     ],
     [
       {
@@ -593,7 +593,7 @@ describe("actor.resources.v1 reclaim validation", () => {
         wear: "armure",
         previousWear: "guardian",
       },
-      "reclaim never rides with sheet or wear",
+      "reclaim never rides with sheet, wear or conditions",
     ],
   ])("refuses %j", (overrides, message) => {
     expect(() => validateKnightActorResourcesV1(resources(overrides))).toThrow(
