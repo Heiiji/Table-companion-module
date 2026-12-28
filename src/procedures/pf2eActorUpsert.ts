@@ -34,6 +34,7 @@ import {
   normalizedOwnership,
   normalizedOwnershipUpdate,
   parseStoredResult,
+  assertRecorded,
   PF2E_REQUIREMENT,
   record,
   supportsPf2eActorUpsertV1Runtime,
@@ -484,5 +485,6 @@ export const pf2eActorUpsertV1: Procedure = async (payload) => {
   await actor.update({
     [`flags.${MODULE_ID}.${FLAG_KEYS.pf2eUpsert}`]: { ...result },
   });
+  assertRecorded(actor, FLAG_KEYS.pf2eUpsert, req.approvedRevision, digest);
   return result;
 };

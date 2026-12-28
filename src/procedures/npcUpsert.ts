@@ -25,6 +25,7 @@ import {
   invalid,
   parseAspectScores,
   parseStoredResult,
+  assertRecorded,
   record,
   text,
   uniqueBoundActor,
@@ -453,5 +454,6 @@ export const npcUpsertV1: Procedure = async (payload) => {
       written: writtenFields(req, (field) => currentNpcField(target, field)),
     },
   });
+  assertRecorded(actor, FLAG_KEYS.npcUpsert, req.contentRevision, digest);
   return result;
 };

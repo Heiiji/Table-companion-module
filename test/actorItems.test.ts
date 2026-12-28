@@ -579,9 +579,11 @@ describe("actor.items.v1 charges", () => {
   it("writes the current charges of a single chargeur, never the maximum", async () => {
     const { result, item } = await charge(levelDetails(["chargeur 4"]));
     expect(result.warnings).toEqual([]);
-    expect(item.update).toHaveBeenCalledWith({
-      "system.niveau.details.n1.arme.effets.chargeur": 2,
-    });
+    expect(item.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        "system.niveau.details.n1.arme.effets.chargeur": 2,
+      }),
+    );
   });
 
   it("leaves charges app-side with none, two, or ammunition options", async () => {
@@ -687,6 +689,41 @@ describe("actor.items.v1 update and remove", () => {
     );
     expect(item.update).not.toHaveBeenCalled();
   });
+
+  it("answers procedure_failed when Foundry drops the Item update", async () => {
+    const item = ownModule(ID);
+    item.update = vi.fn(() => Promise.resolve());
+    await refused(
+      {
+        update: {
+          itemId: ID,
+          kind: "module",
+          item: { name: "Saut II" },
+          expected: { name: "Saut" },
+        },
+      },
+      "procedure_failed",
+    );
+  });
+
+  it.each([
+    ["module", { name: "Saut II" }, { name: "Saut" }],
+    ["module", { level: 2 }, { level: 1 }],
+    ["module", { energy: 2 }, { energy: 0 }],
+    ["module", { active: true }, { active: false }],
+    ["weapon", { name: "Lame" }, { name: "Saut" }],
+    ["weapon", { cost: 12 }, { cost: 0 }],
+    ["weapon", { rarity: "rare" }, { rarity: "standard" }],
+  ])(
+    "answers a landed %s update of %o as applied",
+    async (kind, fields, expected) => {
+      ownModule(ID, kind === "weapon" ? { type: "arme" } : {});
+      const result = await run({
+        update: { itemId: ID, kind, item: fields, expected },
+      });
+      expect(result.outcome).toBe("updated");
+    },
+  );
 
   it("answers item_missing for an absent Item", async () => {
     await refused(

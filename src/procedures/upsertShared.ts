@@ -539,6 +539,7 @@ export const FLAG_KEYS = {
   equipmentCatalogSource: "equipmentCatalogSourceV1",
   entryId: "entryId",
   armourCatalogId: "armourCatalogId",
+  writeStamp: "writeStamp",
   combatSync: "combatSync",
   combatantKey: "key",
 } as const;
@@ -960,6 +961,19 @@ async function stripModuleFlags(
   log.warn(
     `removed the Table Companion link that the Actor "${actor.name ?? ""}" (${docId(actor)}) kept from the Actor it was duplicated from (table ${bound.tableId}, character ${bound.characterId})`,
   );
+}
+
+/** Foundry drops a refused update whole and resolves without throwing, so a
+ * write is answered as applied only once its result flag reads back. */
+export function assertRecorded(
+  actor: ActorLike,
+  flagKey: string,
+  revision: number,
+  digest: string,
+): void {
+  const stored = parseStoredResult(actor, flagKey)?.result;
+  if (stored?.appliedRevision !== revision || stored.appliedDigest !== digest)
+    throw new RpcError("procedure_failed", "Foundry did not apply the update");
 }
 
 /** The result fields both lanes store on the Actor after an apply. */
