@@ -1248,7 +1248,7 @@ function settleHitPoints(
 /** How long a request that drops an actor to 0 hit points, or brings it back,
  * lets a world's automations (PF2e Workbench) write the conditions themselves:
  * after the hit points, then after our own removal of dying. */
-const SETTLE_MS = { afterHp: 1500, afterDying: 750, step: 100 };
+const SETTLE_MS = { afterHp: 800, afterDying: 500, step: 100 };
 
 async function settle(done: () => boolean, ms: number): Promise<void> {
   for (let waited = 0; waited < ms && !done(); waited += SETTLE_MS.step)
