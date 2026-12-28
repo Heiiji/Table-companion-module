@@ -4,6 +4,12 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- On a Fifth Edition world, a player's character can attack, roll damage or healing and cast spells from the companion app, and Foundry rolls them and posts its own cards, in a combat or out of it. A spell spends its slot and starts its concentration as from the sheet, and a cast can be taken back from the app while its roll is not on the table. A player never aims at a hidden combatant. No window opens in Foundry and the Gamemaster's targets are left as they were. A world where Midi-QOL is active keeps the app's dice (`dnd5e.hero.v1` is not offered there).
+
 ## [0.38.0] - 2026-12-27
 
 ### Added

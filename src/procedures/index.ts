@@ -20,6 +20,7 @@ import {
   midiRollsAttacks,
   supportsDnd5eAttackV1Runtime,
 } from "./dnd5eAttack.js";
+import { dnd5eHeroV1 } from "./dnd5eHero.js";
 import { dnd5eResourcesV1 } from "./dnd5eResources.js";
 import { pf2eActorUpsertV1 } from "./pf2eActorUpsert.js";
 import { pf2eActorCompleteV1 } from "./pf2eActorComplete.js";
@@ -233,19 +234,22 @@ export function registerBuiltinProcedures(registry: ProcedureRegistry): void {
       `dnd5e ${systemVersion() || "unknown"} on Foundry ${foundryGeneration() || "unknown"}; requires ${DND5E_RESOURCES_REQUIREMENT}`,
     );
   }
-  // A creature's attack and its damage, rolled by dnd5e from its token.
-  if (supportsDnd5eAttackV1Runtime()) {
-    registry.register("dnd5e.attack.v1", dnd5eAttackV1, {
-      kind: "mutation",
-      signedOnly: true,
-    });
-  } else if (systemId() === "dnd5e") {
-    registry.markUnsupported(
-      "dnd5e.attack.v1",
-      midiRollsAttacks()
-        ? "Midi-QOL rolls attacks its own way: the app keeps its own dice"
-        : `dnd5e ${systemVersion() || "unknown"} on Foundry ${foundryGeneration() || "unknown"}; requires ${DND5E_RESOURCES_REQUIREMENT}`,
-    );
+  // A creature's attack and its damage, rolled by dnd5e from its token; and a
+  // character's own attacks, damage and spells. Same gate for both.
+  for (const [name, run] of [
+    ["dnd5e.attack.v1", dnd5eAttackV1],
+    ["dnd5e.hero.v1", dnd5eHeroV1],
+  ] as const) {
+    if (supportsDnd5eAttackV1Runtime()) {
+      registry.register(name, run, { kind: "mutation", signedOnly: true });
+    } else if (systemId() === "dnd5e") {
+      registry.markUnsupported(
+        name,
+        midiRollsAttacks()
+          ? "Midi-QOL rolls attacks its own way: the app keeps its own dice"
+          : `dnd5e ${systemVersion() || "unknown"} on Foundry ${foundryGeneration() || "unknown"}; requires ${DND5E_RESOURCES_REQUIREMENT}`,
+      );
+    }
   }
   // A Pathfinder 2e character draft made from the apps: name, ownership,
   // level and the ancestry/heritage/background/class Items named by slug.

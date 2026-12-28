@@ -247,10 +247,10 @@ const forGamemasters = () =>
   visibilityOf("gm", foundryGame()?.user?.id ?? "") as Dict;
 
 /** The card this lane's own call is making, by the event laid in its data. */
-const born = (eventId: string) => (doc: CardMessage) =>
+export const born = (eventId: string) => (doc: CardMessage) =>
   laneFlags(doc)?.eventId === eventId;
 
-const messageFor = (eventId: string): Dict => ({
+export const messageFor = (eventId: string): Dict => ({
   data: { flags: { [MODULE_ID]: { eventId } } },
 });
 

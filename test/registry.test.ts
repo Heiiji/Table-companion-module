@@ -372,6 +372,8 @@ describe("ProcedureRegistry", () => {
     expect(dnd.unsupported()).toEqual({
       "dnd5e.attack.v1":
         "dnd5e unknown on Foundry unknown; requires dnd5e 6.0.0 or a later 6.x on Foundry 14 or later",
+      "dnd5e.hero.v1":
+        "dnd5e unknown on Foundry unknown; requires dnd5e 6.0.0 or a later 6.x on Foundry 14 or later",
       "dnd5e.resources.v1":
         "dnd5e unknown on Foundry unknown; requires dnd5e 6.0.0 or a later 6.x on Foundry 14 or later",
     });
@@ -388,6 +390,7 @@ describe("ProcedureRegistry", () => {
       expect(registry.capabilities(), version).toEqual(
         [
           "dnd5e.attack.v1",
+          "dnd5e.hero.v1",
           "dnd5e.resources.v1",
           ...MODERN_CAPABILITIES,
         ].sort(),
@@ -398,6 +401,7 @@ describe("ProcedureRegistry", () => {
         "actor.image.v1",
         "combat.sync.v1",
         "dnd5e.attack.v1",
+        "dnd5e.hero.v1",
         "dnd5e.resources.v1",
         ...JOURNAL_MUTATIONS,
       ]);

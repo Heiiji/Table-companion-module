@@ -1,0 +1,110 @@
+{
+  "attack": {
+    "request": {
+      "eventId": "0b6e3c1a-9f3d-4f2a-8c6b-1d2e3f4a5b6c",
+      "origin": "player",
+      "actorId": "heroActor0000001",
+      "kind": "attack",
+      "itemId": "sword00000000001",
+      "mode": "advantage",
+      "attackMode": "twoHanded",
+      "target": "00000000-0000-4000-8000-000000000001",
+      "visibility": "public"
+    },
+    "result": {
+      "messageId": "AbCd1234EfGh5678",
+      "alreadyRolled": false,
+      "kind": "attack",
+      "faces": [
+        4,
+        17
+      ],
+      "kept": 17,
+      "modifier": 5,
+      "total": 22,
+      "critical": false,
+      "fumble": false,
+      "hit": true,
+      "targetAc": 15
+    }
+  },
+  "damage": {
+    "request": {
+      "eventId": "6f1c2a7e-4b1d-4c8e-9a51-2f0d7c3b9e10",
+      "origin": "player",
+      "actorId": "heroActor0000001",
+      "kind": "damage",
+      "sourceEventId": "0b6e3c1a-9f3d-4f2a-8c6b-1d2e3f4a5b6c"
+    },
+    "result": {
+      "messageId": "AbCd1234EfGh5678",
+      "alreadyRolled": false,
+      "kind": "damage",
+      "critical": false,
+      "total": 9,
+      "parts": [
+        {
+          "type": "slashing",
+          "formula": "1d10 + 3",
+          "total": 9,
+          "dice": [
+            {
+              "faces": 10,
+              "results": [
+                6
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "cast": {
+    "request": {
+      "eventId": "9a2d5e70-1c84-4a3b-bf0e-6d41c7a80b52",
+      "origin": "player",
+      "actorId": "heroActor0000001",
+      "kind": "cast",
+      "itemId": "fireball00000001",
+      "slot": "spell4",
+      "visibility": "public"
+    },
+    "result": {
+      "messageId": "AbCd1234EfGh5678",
+      "alreadyRolled": false,
+      "kind": "cast",
+      "activityId": "fireballSave0001",
+      "slot": "spell4",
+      "level": 4,
+      "ritual": false,
+      "concentration": false,
+      "attack": null,
+      "save": {
+        "activityId": "fireballSave0001",
+        "abilities": [
+          "dex"
+        ],
+        "dc": 15
+      },
+      "damage": {
+        "activityId": "fireballSave0001",
+        "healing": false
+      }
+    }
+  },
+  "cancel": {
+    "request": {
+      "eventId": "c3f8a1d4-7e29-4b65-9d10-85a2f4e6c913",
+      "origin": "player",
+      "actorId": "heroActor0000001",
+      "kind": "cancel",
+      "sourceEventId": "9a2d5e70-1c84-4a3b-bf0e-6d41c7a80b52"
+    },
+    "result": {
+      "messageId": "AbCd1234EfGh5678",
+      "alreadyRolled": false,
+      "kind": "cancel",
+      "slot": "spell4"
+    }
+  }
+}

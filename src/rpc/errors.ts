@@ -57,6 +57,20 @@ export type RpcErrorCode =
   | "source_not_found"
   | "reroll_refused"
   | "followup_refused"
+  // Fifth Edition character actions (with actor_not_found, item_not_found,
+  // source_not_found, roll_refused).
+  | "activity_not_found"
+  | "attack_mode_not_available"
+  | "ammunition_not_available"
+  | "slot_required"
+  | "slot_not_allowed"
+  | "no_slot_left"
+  | "slot_too_low"
+  | "spell_not_prepared"
+  | "cast_required"
+  | "cast_cancelled"
+  | "already_used"
+  | "too_late"
   // Actor images.
   | "invalid_request"
   | "upload_unknown"
