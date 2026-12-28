@@ -597,6 +597,54 @@ describe("dnd5e.resources.v1 death saves and inspiration", () => {
   });
 });
 
+describe("dnd5e.resources.v1 hit dice", () => {
+  const withClasses = () => {
+    const actor = fakeCharacter() as FakeCharacter & {
+      items: { contents: Array<Record<string, unknown>> };
+      updateEmbeddedDocuments: ReturnType<typeof vi.fn>;
+    };
+    const cls = (id: string, denomination: string, levels: number) => ({
+      id,
+      type: "class",
+      system: { levels, hd: { denomination, spent: 1 } },
+    });
+    actor.items = {
+      contents: [cls("wizard", "d6", 3), cls("fighter", "d10", 2)],
+    };
+    actor.updateEmbeddedDocuments = vi.fn(
+      async (_type: string, updates: Array<Record<string, unknown>>) => {
+        for (const u of updates) {
+          const item = actor.items.contents.find((i) => i.id === u._id)!;
+          (item.system as { hd: { spent: unknown } }).hd.spent =
+            u["system.hd.spent"];
+        }
+      },
+    );
+    return actor;
+  };
+  const spent = (actor: ReturnType<typeof withClasses>) =>
+    actor.items.contents.map(
+      (i) => (i.system as { hd: { spent: number } }).hd.spent,
+    );
+
+  // Three left of five: a d6 spent in the wizard, a d10 in the fighter.
+  it.each([
+    ["spends the largest die first", 1, [2, 2], []],
+    ["recovers the largest die first", 4, [1, 0], []],
+    ["recovers every die on a long rest", 5, [0, 0], []],
+    ["stops at none left", 0, [3, 2], []],
+    ["clamps above the total", 9, [0, 0], ["resource_clamped:hitDice"]],
+  ])("%s", async (_label, hitDice, after, warnings) => {
+    const actor = withClasses();
+    stubWorld([actor]);
+    const result = (await run(actor, request({ hitDice }))) as {
+      warnings: string[];
+    };
+    expect(spent(actor)).toEqual(after);
+    expect(result.warnings).toEqual(warnings);
+  });
+});
+
 describe("dnd5e.resources.v1 conditions", () => {
   it("turns a condition on", async () => {
     const actor = fakeCharacter();
@@ -1165,8 +1213,15 @@ describe("the prepared maximum, kept in the flag", () => {
       responder?: boolean;
       paired?: boolean;
     } & Parameters<typeof stubWorld>[1],
+    { slotMaxima = false } = {},
   ) {
     for (const actor of actors) {
+      // The slot maxima ride in the same flag: left out here, one test below.
+      if (!slotMaxima)
+        for (const slot of Object.values(
+          (actor.system.spells ?? {}) as Record<string, { max?: number }>,
+        ))
+          delete slot.max;
       const write = actor.update.getMockImplementation()!;
       actor.update.mockImplementation(async (changes) => {
         await write(changes);
@@ -1269,6 +1324,45 @@ describe("the prepared maximum, kept in the flag", () => {
     // The next write of the app keeps them.
     await run(actor, request({ hp: 11, sequence: 99 } as never));
     expect(flagOf(actor)).toMatchObject({ ac: 17 });
+  });
+
+  it("records the hit dice and the other prepared numbers as one text", async () => {
+    const actor = fakeCharacter();
+    const system = actor.system as Record<string, Record<string, unknown>>;
+    system.attributes.prof = 3;
+    system.attributes.spellcasting = "int";
+    system.attributes.spell = { dc: 14, attack: 6 };
+    system.attributes.movement = { units: "m", speeds: { walk: 9 } };
+    system.attributes.hd = { value: 3, max: 5, largestAvailable: "d10" };
+    system.abilities = { str: { value: 8, mod: -1, save: { value: -1 } } };
+    system.skills = { prc: { total: 5, passive: 15 } };
+    watch([actor]);
+    await settle();
+    expect(flagOf(actor)).toMatchObject({
+      hd: 3,
+      hdMax: 5,
+      numbers:
+        "proficiency_bonus=3,speed=30,passive_perception=15," +
+        "spellcasting_ability=intelligence,spell_save_dc=14,spell_attack_bonus=6," +
+        "strength=8,strength_mod=-1,save_strength=-1,skill_perception=5," +
+        "hit_die_size=d10",
+    });
+  });
+
+  it("records the spell slot maxima, a level the character has not as 0", async () => {
+    const actor = fakeCharacter();
+    watch([actor], {}, { slotMaxima: true });
+    await settle();
+    expect(flagOf(actor)).toMatchObject({
+      slotMax1: 4,
+      slotMax2: 3,
+      slotMax3: 0,
+      slotMax9: 0,
+      slotMaxPact: 2,
+    });
+    // The next write of the app keeps them.
+    await run(actor, request({ hp: 11 }));
+    expect(flagOf(actor)).toMatchObject({ slotMax1: 4, slotMaxPact: 2 });
   });
 
   it.each([

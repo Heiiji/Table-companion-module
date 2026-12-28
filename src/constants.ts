@@ -290,6 +290,11 @@ export const WRITE_BASE_PROCEDURES = [
  * handler. */
 export const CAP_DND5E_RULES_MODERN = "dnd5eRulesModern";
 
+/** Capability token advertised alongside `dnd5e.resources.v1`: the lane takes
+ * the hit dice left (`hitDice`), which an older build refuses. NOT a procedure
+ * name. */
+export const CAP_DND5E_HIT_DICE = "dnd5eHitDice";
+
 /** Version tag prefixed to the canonical response-signing string (independent of
  * ENVELOPE_VERSION — it versions the signing scheme, not the envelope shape).
  *
