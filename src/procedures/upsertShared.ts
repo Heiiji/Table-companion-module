@@ -526,6 +526,7 @@ export const FLAG_KEYS = {
   binding: "binding",
   actorUpsert: "actorUpsertV1",
   actorResources: "actorResourcesV1",
+  actorOwner: "actorOwnerV1",
   dnd5eResources: "dnd5eResourcesV1",
   pf2eUpsert: "pf2eUpsertV1",
   pf2eCreated: "pf2eUpsertCreatedV1",

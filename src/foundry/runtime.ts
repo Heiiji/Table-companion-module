@@ -24,6 +24,9 @@ export interface UserLike {
   name?: string | null;
   isGM?: boolean;
   active?: boolean;
+  /** The Actor the user plays: the document, or its bare id. */
+  character?: string | { id?: string; _id?: string } | null;
+  update?(changes: Dict): Promise<unknown>;
 }
 
 interface UsersLike {

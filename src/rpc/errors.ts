@@ -21,6 +21,7 @@ export type RpcErrorCode =
   | "not_found"
   // Binding and identity of the written Actor.
   | "actor_not_found"
+  | "user_not_found"
   | "binding_collision"
   | "binding_conflict"
   | "binding_lost"

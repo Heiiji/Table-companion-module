@@ -17,6 +17,7 @@ const JOURNAL_MUTATIONS = [
 ];
 const BASE_CAPABILITIES = [
   "actor.image.v1",
+  "actor.owner.v1",
   "compendium.get",
   "compendium.index",
   "display.clear",
@@ -80,6 +81,7 @@ const KNIGHT_CAPABILITIES = [
 const MUTATION_PROCEDURES = [
   "actor.image.v1",
   "actor.items.v1",
+  "actor.owner.v1",
   "actor.resources.v1",
   "actor.upsert.v1",
   "combat.sync.v1",
@@ -190,6 +192,7 @@ describe("ProcedureRegistry", () => {
       );
       expect(registry.mutations()).toEqual([
         "actor.image.v1",
+        "actor.owner.v1",
         "combat.sync.v1",
         ...JOURNAL_MUTATIONS,
         "pf2e.card.v1",
@@ -281,6 +284,7 @@ describe("ProcedureRegistry", () => {
       expect(registry.mutations(), version).toEqual(
         [
           "actor.image.v1",
+          "actor.owner.v1",
           "combat.sync.v1",
           ...JOURNAL_MUTATIONS,
           "pf2e.card.v1",
@@ -399,6 +403,7 @@ describe("ProcedureRegistry", () => {
       expect(registry.isSignedOnly("dnd5e.attack.v1"), version).toBe(true);
       expect(registry.mutations(), version).toEqual([
         "actor.image.v1",
+        "actor.owner.v1",
         "combat.sync.v1",
         "dnd5e.attack.v1",
         "dnd5e.hero.v1",
@@ -534,6 +539,7 @@ describe("ProcedureRegistry", () => {
     registerBuiltinProcedures(pf2e);
     expect(pf2e.mutations()).toEqual([
       "actor.image.v1",
+      "actor.owner.v1",
       "combat.sync.v1",
       ...JOURNAL_MUTATIONS,
       "pf2e.actor.complete.v1",
@@ -552,6 +558,7 @@ describe("ProcedureRegistry", () => {
       registerBuiltinProcedures(other);
       expect(other.mutations(), id).toEqual([
         "actor.image.v1",
+        "actor.owner.v1",
         "combat.sync.v1",
         ...JOURNAL_MUTATIONS,
       ]);
@@ -560,6 +567,7 @@ describe("ProcedureRegistry", () => {
       registerBuiltinProcedures(unknown);
       expect(unknown.mutations(), id).toEqual([
         "actor.image.v1",
+        "actor.owner.v1",
         ...JOURNAL_MUTATIONS,
       ]);
     }
@@ -705,6 +713,7 @@ describe("ProcedureRegistry", () => {
       expect(registry.capabilities(), id).not.toContain("combat.sync.v1");
       expect(registry.mutations(), id).toEqual([
         "actor.image.v1",
+        "actor.owner.v1",
         ...JOURNAL_MUTATIONS,
       ]);
       expect(registry.unsupported()["combat.sync.v1"], id).toBe(

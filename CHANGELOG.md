@@ -8,6 +8,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- When the Gamemaster gives a character to a player in the companion app, or takes it back, Foundry follows: the player owns the Actor and gets it as their character if they had none, and the previous player loses their ownership of it. Gamemasters, the default ownership and other owners are left as they were (`actor.owner.v1`).
 - On a Fifth Edition world, a player's character can attack, roll damage or healing and cast spells from the companion app, and Foundry rolls them and posts its own cards, in a combat or out of it. A spell spends its slot and starts its concentration as from the sheet, and a cast can be taken back from the app while its roll is not on the table. A player never aims at a hidden combatant. No window opens in Foundry and the Gamemaster's targets are left as they were. A world where Midi-QOL is active keeps the app's dice (`dnd5e.hero.v1` is not offered there).
 
 ## [0.38.0] - 2026-12-27
