@@ -1462,7 +1462,14 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
   if (crossesZero) {
     const path = `system.${COUNTER_PATHS.hp}`;
     await actor.update({ [path]: hpIntended });
-    // A dropped update leaves hp in the last one, which is checked.
+    // Foundry dropped them: nothing else is written yet, so no condition may
+    // follow hit points that did not move.
+    if (finiteAt(actor.system, COUNTER_PATHS.hp) === hpBefore)
+      throw new RpcError(
+        "procedure_failed",
+        "Foundry did not apply the hit points of the Actor",
+      );
+    // Another value than asked stays in the last update.
     if (finiteAt(actor.system, COUNTER_PATHS.hp) === hpIntended) {
       delete patch[path];
       hpBase = hpIntended as number;

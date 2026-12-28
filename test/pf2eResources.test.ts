@@ -1002,6 +1002,16 @@ describe("pf2e.resources.v1 dropped write", () => {
       code: "procedure_failed",
     });
   });
+
+  it("writes no dying when Foundry drops the hit points falling to 0", async () => {
+    const actor = fakeCharacter();
+    (actor.system.attributes as { hp: { value: number } }).hp.value = 10;
+    actor.update.mockImplementation(async () => {});
+    await expect(
+      run(actor, request({ hp: 0, conditions: { dying: 1 } })),
+    ).rejects.toMatchObject({ code: "procedure_failed" });
+    expect(held(actor)).toEqual([]);
+  });
 });
 
 describe("pf2e.resources.v1 items", () => {
