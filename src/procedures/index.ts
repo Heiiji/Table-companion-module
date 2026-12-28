@@ -28,6 +28,7 @@ import { pf2eResourcesV1 } from "./pf2eResources.js";
 import { journalAssetV1 } from "./journalAsset.js";
 import { journalDeleteV1, journalUpsertV1 } from "./journalUpsert.js";
 import { actorImageV1 } from "./actorImage.js";
+import { actorOwnerV1 } from "./actorOwner.js";
 import { pf2eCheckV1, supportsPf2eCheckV1Runtime } from "./pf2eCheck.js";
 import { pf2eCardV1, supportsPf2eCardV1Runtime } from "./pf2eCard.js";
 import { pf2eRerollV1, supportsPf2eRerollV1Runtime } from "./pf2eReroll.js";
@@ -99,6 +100,12 @@ export function registerBuiltinProcedures(registry: ProcedureRegistry): void {
   // `Actor.img`, so every system. Signed-only like the other writes; it saves
   // a file in this world's folder.
   registry.register("actor.image.v1", actorImageV1, {
+    kind: "mutation",
+    signedOnly: true,
+  });
+  // Who plays an Actor, as the app's Gamemaster decided: core ownership and
+  // `User.character`, so every system. Signed-only like the other writes.
+  registry.register("actor.owner.v1", actorOwnerV1, {
     kind: "mutation",
     signedOnly: true,
   });
