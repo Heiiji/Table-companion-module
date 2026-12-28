@@ -4,6 +4,12 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Fifth Edition: the module now tells the companion apps each character's spell slot maxima, which Foundry computes and never stores. A hero who had spent a slot before joining the app showed a smaller maximum, and a long rest gave back too few.
+
 ## [0.38.0] - 2026-12-27
 
 ### Added

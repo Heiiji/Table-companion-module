@@ -336,14 +336,21 @@ function effectiveMaxOf(
     : { hpEffectiveMax: Math.max(0, Math.floor(max)) };
 }
 
-/** Two more numbers dnd5e prepares and stores nowhere, which the companion apps
- * show: the armor class and the initiative bonus. source-derived (dnd5e 6.0.6:
- * `attributes.ac.value`, `attributes.init.total`). Read there alone, never
- * written by an app. */
-const STATED = {
+/** Numbers dnd5e prepares and stores nowhere, which the companion apps show:
+ * the armor class, the initiative bonus and the spell slot maxima (a level the
+ * character does not have prepares 0). source-derived (dnd5e 6.0.6:
+ * `attributes.ac.value`, `attributes.init.total`, `spells.<key>.max`). Read
+ * there alone, never written by an app. */
+const STATED: Record<string, string> = {
   ac: "attributes.ac.value",
   initiative: "attributes.init.total",
-} as const;
+  ...Object.fromEntries(
+    DND5E_SLOT_KEYS.map((key) => [
+      key === "pact" ? "slotMaxPact" : `slotMax${key.slice("spell".length)}`,
+      `spells.${key}.max`,
+    ]),
+  ),
+};
 
 /** The members of the flag that differ from what Foundry prepares now; an
  * unknown number is deleted. */
@@ -604,8 +611,8 @@ async function applyResources(
   return { ...result, ...effectiveMaxOf(actor) };
 }
 
-/** The update that brings the recorded maximum, armor class and initiative to
- * the prepared ones; undefined when they agree. */
+/** The update that brings the recorded maximum and the `STATED` numbers to the
+ * prepared ones; undefined when they agree. */
 function maximumUpdate(actor: ActorLike): Dict | undefined {
   const { hpEffectiveMax } = effectiveMaxOf(actor);
   const flag = flagValue(actor, FLAG_KEYS.dnd5eResources);
@@ -637,8 +644,8 @@ const MAXIMUM_HOOKS = [
 const DEBOUNCE_MS = 250;
 
 /**
- * Keep the prepared maximum of every character in its result flag, with its
- * armor class and its initiative, where the companion apps read them: dnd5e never stores it, and a write of theirs is not
+ * Keep the prepared maximum of every character in its result flag, with the
+ * `STATED` numbers, where the companion apps read them: dnd5e never stores it, and a write of theirs is not
  * the only thing that moves it (the Aid spell cast in Foundry). From the
  * elected responder only and once paired, one Actor after the other, and only
  * where the number differs. A flag that holds nothing else is no applied write

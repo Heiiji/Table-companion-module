@@ -1165,8 +1165,15 @@ describe("the prepared maximum, kept in the flag", () => {
       responder?: boolean;
       paired?: boolean;
     } & Parameters<typeof stubWorld>[1],
+    { slotMaxima = false } = {},
   ) {
     for (const actor of actors) {
+      // The slot maxima ride in the same flag: left out here, one test below.
+      if (!slotMaxima)
+        for (const slot of Object.values(
+          (actor.system.spells ?? {}) as Record<string, { max?: number }>,
+        ))
+          delete slot.max;
       const write = actor.update.getMockImplementation()!;
       actor.update.mockImplementation(async (changes) => {
         await write(changes);
@@ -1269,6 +1276,22 @@ describe("the prepared maximum, kept in the flag", () => {
     // The next write of the app keeps them.
     await run(actor, request({ hp: 11, sequence: 99 } as never));
     expect(flagOf(actor)).toMatchObject({ ac: 17 });
+  });
+
+  it("records the spell slot maxima, a level the character has not as 0", async () => {
+    const actor = fakeCharacter();
+    watch([actor], {}, { slotMaxima: true });
+    await settle();
+    expect(flagOf(actor)).toMatchObject({
+      slotMax1: 4,
+      slotMax2: 3,
+      slotMax3: 0,
+      slotMax9: 0,
+      slotMaxPact: 2,
+    });
+    // The next write of the app keeps them.
+    await run(actor, request({ hp: 11 }));
+    expect(flagOf(actor)).toMatchObject({ slotMax1: 4, slotMaxPact: 2 });
   });
 
   it.each([
