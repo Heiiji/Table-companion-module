@@ -243,20 +243,21 @@ export function registerBuiltinProcedures(registry: ProcedureRegistry): void {
   }
   // A creature's attack and its damage, rolled by dnd5e from its token; and a
   // character's own attacks, damage and spells. Same gate for both.
-  for (const [name, run] of [
-    ["dnd5e.attack.v1", dnd5eAttackV1],
-    ["dnd5e.hero.v1", dnd5eHeroV1],
-  ] as const) {
-    if (supportsDnd5eAttackV1Runtime()) {
-      registry.register(name, run, { kind: "mutation", signedOnly: true });
-    } else if (systemId() === "dnd5e") {
-      registry.markUnsupported(
-        name,
-        midiRollsAttacks()
-          ? "Midi-QOL rolls attacks its own way: the app keeps its own dice"
-          : `dnd5e ${systemVersion() || "unknown"} on Foundry ${foundryGeneration() || "unknown"}; requires ${DND5E_RESOURCES_REQUIREMENT}`,
-      );
-    }
+  if (supportsDnd5eAttackV1Runtime()) {
+    registry.register("dnd5e.attack.v1", dnd5eAttackV1, {
+      kind: "mutation",
+      signedOnly: true,
+    });
+    registry.register("dnd5e.hero.v1", dnd5eHeroV1, {
+      kind: "mutation",
+      signedOnly: true,
+    });
+  } else if (systemId() === "dnd5e") {
+    const why = midiRollsAttacks()
+      ? "Midi-QOL rolls attacks its own way: the app keeps its own dice"
+      : `dnd5e ${systemVersion() || "unknown"} on Foundry ${foundryGeneration() || "unknown"}; requires ${DND5E_RESOURCES_REQUIREMENT}`;
+    registry.markUnsupported("dnd5e.attack.v1", why);
+    registry.markUnsupported("dnd5e.hero.v1", why);
   }
   // A Pathfinder 2e character draft made from the apps: name, ownership,
   // level and the ancestry/heritage/background/class Items named by slug.
