@@ -10,6 +10,10 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 - Fifth Edition: the module now tells the companion apps each character's spell slot maxima, which Foundry computes and never stores. A hero who had spent a slot before joining the app showed a smaller maximum, and a long rest gave back too few.
 
+### Added
+
+- Fifth Edition: the companion apps get a character's prepared numbers (speed, proficiency bonus, saves, skills, passive Perception, spell save DC and attack) and hit dice. Hit dice spent in a short rest in the app are taken from the classes in Foundry, the largest die first (`dnd5eHitDice`), and a rest made in Foundry comes back to the app.
+
 ## [0.38.0] - 2026-12-27
 
 ### Added

@@ -127,6 +127,8 @@ export interface Dnd5eActorResourcesV1 extends LiveHeaderV1<"character"> {
   /** Death save successes and failures, both 0..3. */
   deathSaves?: { success: number; failure: number };
   inspiration?: boolean;
+  /** Hit dice left, all classes together. */
+  hitDice?: number;
   /** The values the app last saw in Foundry, same keys and bounds as the
    * counters above: the compare-and-set guard of every counter both name. */
   base?: Dnd5eCountersV1;
@@ -142,6 +144,7 @@ const COUNTER_KEYS = [
   "conditions",
   "deathSaves",
   "inspiration",
+  "hitDice",
 ] as const;
 type Dnd5eCountersV1 = Pick<
   Dnd5eActorResourcesV1,
@@ -217,6 +220,7 @@ function parseCounters(p: Dict, at: string): Dnd5eCountersV1 {
       invalid(`${at}inspiration must be a boolean`);
     out.inspiration = p.inspiration;
   }
+  if (p.hitDice !== undefined) out.hitDice = count(p.hitDice, `${at}hitDice`);
   return out;
 }
 
@@ -234,6 +238,7 @@ export function validateDnd5eActorResourcesV1(
     "conditions",
     "deathSaves",
     "inspiration",
+    "hitDice",
     "base",
   ]);
   const req: Dnd5eActorResourcesV1 = {
@@ -251,7 +256,8 @@ export function validateDnd5eActorResourcesV1(
     req.exhaustion === undefined &&
     req.conditions === undefined &&
     req.deathSaves === undefined &&
-    req.inspiration === undefined
+    req.inspiration === undefined &&
+    req.hitDice === undefined
   )
     invalid("dnd5eResources needs at least one value");
   return req;
@@ -308,9 +314,61 @@ function heldAt(actor: ActorLike, path: string): unknown {
   );
 }
 
+/** A character's class items with their hit dice, the largest die first.
+ * source-derived (dnd5e 6.0.6): each class counts `system.hd.spent` of its
+ * `system.levels` dice of `system.hd.denomination`; `attributes.hd` is derived
+ * from them and never stored. */
+function hitDiceClasses(actor: ActorLike) {
+  return contentsOf(actor.items)
+    .filter((item) => item.type === "class")
+    .map((item) => ({
+      id: docId(item),
+      faces: Number(String(valueAt(item.system, "hd.denomination")).slice(1)),
+      levels: finiteAt(item.system, "levels") ?? 0,
+      spent: finiteAt(item.system, "hd.spent") ?? 0,
+    }))
+    .sort((a, b) => b.faces - a.faces);
+}
+
+/** The hit dice left, all classes together; undefined without a class. */
+function hitDiceLeft(actor: ActorLike): number | undefined {
+  const classes = hitDiceClasses(actor);
+  return classes.length === 0
+    ? undefined
+    : classes.reduce((n, c) => n + Math.max(0, c.levels - c.spent), 0);
+}
+
+/** The class updates that leave `wanted` hit dice: the largest dice are spent
+ * first, and recovered first, as dnd5e's own rest does. */
+function hitDiceUpdates(
+  actor: ActorLike,
+  wanted: number,
+  warnings: string[],
+): Dict[] {
+  const left = hitDiceLeft(actor);
+  if (left === undefined) {
+    warnings.push("resource_unavailable:hitDice");
+    return [];
+  }
+  let toSpend = left - wanted;
+  const updates: Dict[] = [];
+  for (const c of hitDiceClasses(actor)) {
+    const delta =
+      toSpend > 0
+        ? Math.min(toSpend, Math.max(0, c.levels - c.spent))
+        : -Math.min(-toSpend, c.spent);
+    if (delta === 0) continue;
+    toSpend -= delta;
+    updates.push({ _id: c.id, "system.hd.spent": c.spent + delta });
+  }
+  if (toSpend !== 0) warnings.push("resource_clamped:hitDice");
+  return updates;
+}
+
 /** Foundry's current value of a `base` field, in the request's terms. */
 function currentCounter(actor: ActorLike, field: string): unknown {
   if (field === "conditions") return [...currentConditions(actor)].sort();
+  if (field === "hitDice") return hitDiceLeft(actor);
   // The legacy rules keep their own exhaustion: never written, never compared.
   if (field === "exhaustion" && dnd5eRulesVersion() === "legacy")
     return undefined;
@@ -337,13 +395,15 @@ function effectiveMaxOf(
 }
 
 /** Numbers dnd5e prepares and stores nowhere, which the companion apps show:
- * the armor class, the initiative bonus and the spell slot maxima (a level the
- * character does not have prepares 0). source-derived (dnd5e 6.0.6:
- * `attributes.ac.value`, `attributes.init.total`, `spells.<key>.max`). Read
- * there alone, never written by an app. */
+ * the armor class, the initiative bonus, the hit dice and the spell slot maxima
+ * (a level the character does not have prepares 0). source-derived (dnd5e
+ * 6.0.6: `attributes.ac.value`, `attributes.init.total`, `attributes.hd`,
+ * `spells.<key>.max`). Read there alone, never written by an app. */
 const STATED: Record<string, string> = {
   ac: "attributes.ac.value",
   initiative: "attributes.init.total",
+  hd: "attributes.hd.value",
+  hdMax: "attributes.hd.max",
   ...Object.fromEntries(
     DND5E_SLOT_KEYS.map((key) => [
       key === "pact" ? "slotMaxPact" : `slotMax${key.slice("spell".length)}`,
@@ -351,6 +411,92 @@ const STATED: Record<string, string> = {
     ]),
   ),
 };
+
+/** dnd5e's ability and skill ids, and the names the companion apps give them
+ * (source-derived, dnd5e 6.0.6 `CONFIG.DND5E.abilities` / `.skills`). */
+const ABILITIES: Record<string, string> = {
+  str: "strength",
+  dex: "dexterity",
+  con: "constitution",
+  int: "intelligence",
+  wis: "wisdom",
+  cha: "charisma",
+};
+const SKILLS: Record<string, string> = {
+  acr: "acrobatics",
+  ani: "animal_handling",
+  arc: "arcana",
+  ath: "athletics",
+  dec: "deception",
+  his: "history",
+  ins: "insight",
+  itm: "intimidation",
+  inv: "investigation",
+  med: "medicine",
+  nat: "nature",
+  prc: "perception",
+  prf: "performance",
+  per: "persuasion",
+  rel: "religion",
+  slt: "sleight_of_hand",
+  ste: "stealth",
+  sur: "survival",
+};
+
+/** The other prepared numbers of a character (speed in feet, abilities, saves,
+ * skills, passive Perception, spellcasting, hit die), as one « name=value » text
+ * the companion apps read: one flag member, and one value for their servers to
+ * keep. Empty when dnd5e prepares none. source-derived (dnd5e 6.0.6):
+ * `attributes.prof`, `.movement`, `.spell`, `.spellcasting`, `.hd`,
+ * `abilities.<id>.{value,mod,save}`, `skills.<id>.{total,passive}`. */
+export function preparedNumbers(actor: ActorLike): string {
+  const out: string[] = [];
+  const at = (path: string) => finiteAt(actor.system, path);
+  const add = (name: string, value: number | undefined) => {
+    if (value !== undefined) out.push(`${name}=${Math.floor(value)}`);
+  };
+  add("proficiency_bonus", at("attributes.prof"));
+  // The apps count in feet; dnd5e's own metric conversion is 5 ft = 1.5 m.
+  const walk =
+    at("attributes.movement.speeds.walk") ?? at("attributes.movement.walk");
+  add(
+    "speed",
+    walk === undefined ||
+      valueAt(actor.system, "attributes.movement.units") !== "m"
+      ? walk
+      : Math.round((walk * 10) / 3),
+  );
+  add("passive_perception", at("skills.prc.passive"));
+  const casting =
+    ABILITIES[String(valueAt(actor.system, "attributes.spellcasting"))];
+  if (casting) {
+    out.push(`spellcasting_ability=${casting}`);
+    add("spell_save_dc", at("attributes.spell.dc"));
+    add("spell_attack_bonus", at("attributes.spell.attack"));
+  }
+  for (const [id, name] of Object.entries(ABILITIES)) {
+    add(name, at(`abilities.${id}.value`));
+    add(`${name}_mod`, at(`abilities.${id}.mod`));
+    add(
+      `save_${name}`,
+      at(`abilities.${id}.save.value`) ?? at(`abilities.${id}.save`),
+    );
+  }
+  for (const [id, name] of Object.entries(SKILLS))
+    add(`skill_${name}`, at(`skills.${id}.total`));
+  // The die the next rest spends: the largest one left.
+  for (const die of [
+    "attributes.hd.largestAvailable",
+    "attributes.hd.largest",
+  ]) {
+    const size = valueAt(actor.system, die);
+    if (typeof size === "string" && /^d(4|6|8|10|12)$/.test(size)) {
+      out.push(`hit_die_size=${size}`);
+      break;
+    }
+  }
+  return out.join(",");
+}
 
 /** The members of the flag that differ from what Foundry prepares now; an
  * unknown number is deleted. */
@@ -364,6 +510,13 @@ function statedUpdate(actor: ActorLike, flag: unknown): Dict {
       const [key, deletion] = deletionEntry(member);
       changed[key] = deletion;
     } else changed[member] = now;
+  }
+  const numbers = preparedNumbers(actor) || undefined;
+  if (valueAt(flag, "numbers") !== numbers) {
+    if (numbers === undefined) {
+      const [key, deletion] = deletionEntry("numbers");
+      changed[key] = deletion;
+    } else changed.numbers = numbers;
   }
   return changed;
 }
@@ -555,9 +708,19 @@ async function applyResources(
     sequence: 0,
     base: undefined,
   });
+  const hitDice =
+    req.hitDice === undefined
+      ? []
+      : hitDiceUpdates(actor, req.hitDice, warnings);
+  if (hitDice.length > 0 && typeof actor.updateEmbeddedDocuments !== "function")
+    throw new RpcError(
+      "unsupported_runtime",
+      "Actor#updateEmbeddedDocuments is unavailable",
+    );
   if (
     Object.keys(patch).length === 0 &&
     toggles.length === 0 &&
+    hitDice.length === 0 &&
     stored?.flag.contentDigest === contentDigest
   )
     return { ...result, ...effectiveMaxOf(actor) };
@@ -569,6 +732,8 @@ async function applyResources(
   // finishes (an explicit `active` toggle is idempotent).
   for (const [cid, active] of toggles)
     await actor.toggleStatusEffect!(cid, { active });
+  // The class items before the flag, like the conditions.
+  if (hitDice.length > 0) await actor.updateEmbeddedDocuments!("Item", hitDice);
   // What the flag records of the Actor: the prepared maximum, and what Foundry
   // holds for the next base compare. A path in `sent` counts at its sent value.
   const stateWith = (sent: Dict) => ({
@@ -582,6 +747,9 @@ async function applyResources(
     [`flags.${MODULE_ID}.${FLAG_KEYS.dnd5eResources}`]: {
       ...result,
       ...maximumMember(state.hpEffectiveMax),
+      // The dice left, told with the write that spent them.
+      ...(req.hitDice !== undefined &&
+        hitDiceLeft(actor) !== undefined && { hd: hitDiceLeft(actor) }),
       written: state.written,
       contentDigest,
     },

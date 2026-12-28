@@ -20,6 +20,7 @@ import {
   CAP_KNIGHT_STATES,
   CAP_WRITE_BASE,
   WRITE_BASE_PROCEDURES,
+  CAP_DND5E_HIT_DICE,
   CAP_DND5E_RULES_MODERN,
   CAP_PF2E_DRAFT_PROMPT_SAFE,
   CAP_PF2E_NPC_STRIKE,
@@ -333,6 +334,7 @@ export class Channel {
       if (supportsCombatLife()) caps.push(CAP_COMBAT_LIFE);
       if (supportsCombatStates()) caps.push(CAP_COMBAT_STATES);
     }
+    if (caps.includes("dnd5e.resources.v1")) caps.push(CAP_DND5E_HIT_DICE);
     // The rules generation rides the Fifth Edition lane the same way.
     if (caps.includes("dnd5e.resources.v1") && dnd5eRulesVersion() === "modern")
       caps.push(CAP_DND5E_RULES_MODERN);
