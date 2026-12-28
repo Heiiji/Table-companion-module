@@ -690,7 +690,9 @@ describe("actor.items.v1 update and remove", () => {
 
   it("answers procedure_failed when Foundry drops the Item update", async () => {
     const item = ownModule(ID);
-    item.update.mockImplementation(async () => {});
+    (item.update as ReturnType<typeof vi.fn>).mockImplementation(
+      async () => {},
+    );
     await refused(
       {
         update: {
