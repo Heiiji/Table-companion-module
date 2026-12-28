@@ -14,6 +14,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Fixed
 
+- Pathfinder 2e: a character dropped to 0 hit points from the companion app is no longer given dying twice in a world where an automation module (PF2e Workbench) adds it too, nor wounded twice on the way back up. The hit points are written first, the automation is given a moment, and only what it left undone is written.
 - A write Foundry refuses is no longer answered as applied: Pathfinder 2e live counters, Knight equipment changes, and the character and creature upserts check that it landed, and the companion app is told when it did not.
 - Fifth Edition: the module now tells the companion apps each character's spell slot maxima, which Foundry computes and never stores. A hero who had spent a slot before joining the app showed a smaller maximum, and a long rest gave back too few.
 

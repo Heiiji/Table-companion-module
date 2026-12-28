@@ -1245,6 +1245,62 @@ function settleHitPoints(
   if (req.effects !== undefined && final !== hpBefore) result.hp = final;
 }
 
+/** How long a request that drops an actor to 0 hit points, or brings it back,
+ * lets a world's automations (PF2e Workbench) write the conditions themselves:
+ * after the hit points, then after our own removal of dying. */
+const SETTLE_MS = { afterHp: 1500, afterDying: 750, step: 100 };
+
+async function settle(done: () => boolean, ms: number): Promise<void> {
+  for (let waited = 0; waited < ms && !done(); waited += SETTLE_MS.step)
+    await new Promise((r) => setTimeout(r, SETTLE_MS.step));
+}
+
+/** The conditions of a request whose hit points cross 0, written after those
+ * hit points: an automation may set dying and wounded itself, and writing them
+ * too would count them twice. Only what still differs is written, as an
+ * absolute value, and a dying value higher than asked (wounded counted by the
+ * automation) is kept. */
+async function conditionsAfterHitPoints(
+  actor: ActorLike,
+  wanted: Record<string, number>,
+  down: boolean,
+  refusedBefore: ReadonlySet<string>,
+  warnings: string[],
+  pending: { hpLoss: number },
+): Promise<void> {
+  const held = (slug: string) =>
+    currentValue(actor, `conditions.${slug}`) as number | undefined;
+  const settled = () =>
+    down
+      ? !wanted.dying || (held("dying") ?? 0) > 0
+      : ["dying", "wounded", "unconscious"].every(
+          (slug) => wanted[slug] === undefined || held(slug) === wanted[slug],
+        );
+  const write = async (map: Record<string, number>) => {
+    for (const w of conditionWrites(
+      actor,
+      map,
+      refusedBefore,
+      warnings,
+      pending,
+    ))
+      await w();
+  };
+  await settle(settled, SETTLE_MS.afterHp);
+  const rest = { ...wanted };
+  if (down && rest.dying && (held("dying") ?? 0) > rest.dying)
+    delete rest.dying;
+  if (!down && rest.dying === 0) {
+    delete rest.dying;
+    if (held("dying") !== 0) {
+      await write({ dying: 0 });
+      // Removing dying is what makes an automation add wounded.
+      await settle(settled, SETTLE_MS.afterDying);
+    }
+  }
+  await write(rest);
+}
+
 function storedCreated(flag: Dict): Record<string, string> {
   const c = flag.created;
   if (typeof c !== "object" || c === null || Array.isArray(c)) return {};
@@ -1344,10 +1400,17 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
       ? patch[`system.${COUNTER_PATHS.hp}`]
       : hpBefore;
   const pending = { hpLoss: 0 };
+  const crossesZero =
+    req.conditions !== undefined &&
+    ("dying" in req.conditions || "wounded" in req.conditions) &&
+    hpBefore !== undefined &&
+    typeof hpIntended === "number" &&
+    hpBefore > 0 !== hpIntended > 0;
   // The contract's order: conditions, effects, items, purse, spells, then the
-  // adds and custom adds in one create, then the one counters update.
+  // adds and custom adds in one create, then the one counters update. Hit
+  // points crossing 0 go first, with their conditions after them.
   const writes = [
-    ...(req.conditions
+    ...(req.conditions && !crossesZero
       ? conditionWrites(actor, req.conditions, refusedBefore, warnings, pending)
       : []),
     ...(req.effects
@@ -1395,6 +1458,24 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
   // the counters and the result flag: a failure part-way leaves the sequence
   // unrecorded, so the retry recomputes and finishes (the purse and slots are
   // absolute targets; adds are found again by their key).
+  let hpBase = hpBefore;
+  if (crossesZero) {
+    const path = `system.${COUNTER_PATHS.hp}`;
+    await actor.update({ [path]: hpIntended });
+    // A dropped update leaves hp in the last one, which is checked.
+    if (finiteAt(actor.system, COUNTER_PATHS.hp) === hpIntended) {
+      delete patch[path];
+      hpBase = hpIntended as number;
+    }
+    await conditionsAfterHitPoints(
+      actor,
+      req.conditions!,
+      hpIntended === 0,
+      refusedBefore,
+      warnings,
+      pending,
+    );
+  }
   for (const write of writes) await write();
   if (adds.length > 0) {
     await actor.createEmbeddedDocuments!(
@@ -1407,15 +1488,7 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
       else warnings.push(`item_refused:${label}`);
     }
   }
-  settleHitPoints(
-    actor,
-    req,
-    patch,
-    hpBefore,
-    pending.hpLoss,
-    warnings,
-    result,
-  );
+  settleHitPoints(actor, req, patch, hpBase, pending.hpLoss, warnings, result);
   await actor.update({
     ...patch,
     [`flags.${MODULE_ID}.${FLAG_KEYS.pf2eResources}`]: {
