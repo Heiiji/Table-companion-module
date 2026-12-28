@@ -469,18 +469,14 @@ export const actorItemsV1: Procedure = async (payload) => {
       throw new RpcError("item_conflict", `the Item's ${key} moved in Foundry`);
   const patch = fieldPatch(item, kind, fields, false, warnings);
   if (entryId !== undefined) patch[entryFlagPath] = entryId;
-  const before = JSON.stringify(readFields(item, kind));
+  // Not every field reads back (a description, a value Foundry prepares), so
+  // a stamp of this write rides the patch and proves it landed.
+  const stamp = Object.keys(patch).some((key) => key !== entryFlagPath)
+    ? crypto.randomUUID()
+    : undefined;
+  if (stamp) patch[`flags.${MODULE_ID}.${FLAG_KEYS.writeStamp}`] = stamp;
   await applyPatch(item, patch);
-  // Not every field needs to hold (Foundry may prepare another value); a
-  // field patch that changed nothing at all was dropped.
-  const after = ofKind(
-    actorItems(actor).find((i) => docId(i) === itemId) ?? item,
-    kind,
-  );
-  if (
-    Object.keys(patch).some((key) => key !== entryFlagPath) &&
-    JSON.stringify(readFields(after, kind)) === before
-  )
-    dropped();
+  const after = actorItems(actor).find((i) => docId(i) === itemId) ?? item;
+  if (stamp && flagValue(after, FLAG_KEYS.writeStamp) !== stamp) dropped();
   return result(itemId);
 };

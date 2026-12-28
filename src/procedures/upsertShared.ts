@@ -539,6 +539,7 @@ export const FLAG_KEYS = {
   equipmentCatalogSource: "equipmentCatalogSourceV1",
   entryId: "entryId",
   armourCatalogId: "armourCatalogId",
+  writeStamp: "writeStamp",
   combatSync: "combatSync",
   combatantKey: "key",
 } as const;
