@@ -100,6 +100,13 @@ async function applyPatch(item: ItemDoc, patch: Dict): Promise<void> {
   await item.update(patch);
 }
 
+function dropped(): never {
+  throw new RpcError(
+    "procedure_failed",
+    `${PROCEDURE}: Foundry did not apply the update`,
+  );
+}
+
 /** A dotted update as the nested source `createEmbeddedDocuments` takes. */
 function expand(patch: Dict): Dict {
   const out: Dict = {};
@@ -435,6 +442,8 @@ export const actorItemsV1: Procedure = async (payload) => {
         "Actor.deleteEmbeddedDocuments is unavailable",
       );
     await actor.deleteEmbeddedDocuments("Item", [itemId]);
+    // Foundry drops a refused deletion without an error.
+    if (actorItems(actor).some((item) => docId(item) === itemId)) dropped();
     return result(itemId);
   }
 
@@ -460,6 +469,18 @@ export const actorItemsV1: Procedure = async (payload) => {
       throw new RpcError("item_conflict", `the Item's ${key} moved in Foundry`);
   const patch = fieldPatch(item, kind, fields, false, warnings);
   if (entryId !== undefined) patch[entryFlagPath] = entryId;
+  const before = JSON.stringify(readFields(item, kind));
   await applyPatch(item, patch);
+  // Not every field needs to hold (Foundry may prepare another value); a
+  // field patch that changed nothing at all was dropped.
+  const after = ofKind(
+    actorItems(actor).find((i) => docId(i) === itemId) ?? item,
+    kind,
+  );
+  if (
+    Object.keys(patch).some((key) => key !== entryFlagPath) &&
+    JSON.stringify(readFields(after, kind)) === before
+  )
+    dropped();
   return result(itemId);
 };

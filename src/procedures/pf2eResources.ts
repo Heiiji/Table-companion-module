@@ -22,6 +22,7 @@ import {
   replayDigests,
   assertBase,
   assertLaneAuthority,
+  assertRecorded,
   canonicalDigest,
   contentsOf,
   docId,
@@ -1434,5 +1435,6 @@ export const pf2eResourcesV1: Procedure = async (payload) => {
       }),
     },
   });
+  assertRecorded(actor, FLAG_KEYS.pf2eResources, req.sequence, digest);
   return result;
 };

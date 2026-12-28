@@ -962,6 +962,19 @@ async function stripModuleFlags(
   );
 }
 
+/** Foundry drops a refused update whole and resolves without throwing, so a
+ * write is answered as applied only once its result flag reads back. */
+export function assertRecorded(
+  actor: ActorLike,
+  flagKey: string,
+  revision: number,
+  digest: string,
+): void {
+  const stored = parseStoredResult(actor, flagKey)?.result;
+  if (stored?.appliedRevision !== revision || stored.appliedDigest !== digest)
+    throw new RpcError("procedure_failed", "Foundry did not apply the update");
+}
+
 /** The result fields both lanes store on the Actor after an apply. */
 export interface StoredResultV1 {
   schemaVersion: 1;

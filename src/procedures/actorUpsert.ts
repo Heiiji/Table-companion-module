@@ -18,6 +18,7 @@ import {
   invalid,
   normalizedOwnership,
   parseStoredResult,
+  assertRecorded,
   recordedFields,
   uniqueBoundActor,
   lostActor,
@@ -307,5 +308,6 @@ export const actorUpsertV1: Procedure = async (payload) => {
     },
   };
   await actor.update({ [`flags.${MODULE_ID}.${FLAG_KEYS.actorUpsert}`]: sync });
+  assertRecorded(actor, FLAG_KEYS.actorUpsert, req.approvedRevision, digest);
   return result;
 };

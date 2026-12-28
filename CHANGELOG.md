@@ -4,6 +4,12 @@ All notable changes to this module are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project adheres
 to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- A write Foundry refuses is no longer answered as applied: Pathfinder 2e live counters, Knight equipment changes, and the character and creature upserts check that it landed, and the companion app is told when it did not.
+
 ## [0.38.0] - 2026-12-27
 
 ### Added

@@ -915,6 +915,16 @@ describe("pf2e.resources.v1 conditions", () => {
   });
 });
 
+describe("pf2e.resources.v1 dropped write", () => {
+  it("answers procedure_failed when Foundry drops the update", async () => {
+    const actor = fakeCharacter();
+    actor.update.mockImplementation(async () => {});
+    await expect(run(actor, request({ hp: 3 }))).rejects.toMatchObject({
+      code: "procedure_failed",
+    });
+  });
+});
+
 describe("pf2e.resources.v1 items", () => {
   it("sets a mirrored item's quantity and deletes one set to 0", async () => {
     const arrows = item("ammo", { slug: "arrows", quantity: 20 });

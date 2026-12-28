@@ -688,6 +688,22 @@ describe("actor.items.v1 update and remove", () => {
     expect(item.update).not.toHaveBeenCalled();
   });
 
+  it("answers procedure_failed when Foundry drops the Item update", async () => {
+    const item = ownModule(ID);
+    item.update.mockImplementation(async () => {});
+    await refused(
+      {
+        update: {
+          itemId: ID,
+          kind: "module",
+          item: { name: "Saut II" },
+          expected: { name: "Saut" },
+        },
+      },
+      "procedure_failed",
+    );
+  });
+
   it("answers item_missing for an absent Item", async () => {
     await refused(
       {
