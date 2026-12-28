@@ -11,6 +11,7 @@ to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - On a Fifth Edition world, a player's character can attack, roll damage or healing and cast spells from the companion app, and Foundry rolls them and posts its own cards, in a combat or out of it. A spell spends its slot and starts its concentration as from the sheet, and a cast can be taken back from the app while its roll is not on the table. A player never aims at a hidden combatant. No window opens in Foundry and the Gamemaster's targets are left as they were. A world where Midi-QOL is active keeps the app's dice (`dnd5e.hero.v1` is not offered there).
 ### Fixed
 
+- Pathfinder 2e: a character dropped to 0 hit points from the companion app is no longer given dying twice in a world where an automation module (PF2e Workbench) adds it too, nor wounded twice on the way back up. The hit points are written first, the automation is given a moment, and only what it left undone is written.
 - A write Foundry refuses is no longer answered as applied: Pathfinder 2e live counters, Knight equipment changes, and the character and creature upserts check that it landed, and the companion app is told when it did not.
 
 ## [0.38.0] - 2026-12-27

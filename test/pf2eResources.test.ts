@@ -6,7 +6,10 @@ import {
   type Pf2eActorResourcesV1,
 } from "../src/procedures/pf2eResources.js";
 import { MODULE_ID } from "../src/constants.js";
-import { setAgentTableGate } from "../src/procedures/upsertShared.js";
+import {
+  recordedFields,
+  setAgentTableGate,
+} from "../src/procedures/upsertShared.js";
 import { RpcError } from "../src/rpc/errors.js";
 import { applyUpdate, hasFixturePath } from "./support/actorUpsertHarness.js";
 import FIXTURE from "./fixtures/pf2e-8.6.1-character.json";
@@ -912,6 +915,82 @@ describe("pf2e.resources.v1 conditions", () => {
     await run(actor, req);
     expect(held(actor)).toEqual(["frightened:2", "prone:null"]);
     expect(actor.updates[0]["system.attributes.hp.value"]).toBe(4);
+  });
+});
+
+/** PF2e Workbench with its dying automations on: it acts after the hit points
+ * update, never inside it. */
+function withWorkbench(actor: FakeCharacter) {
+  const hp = () =>
+    (actor.system.attributes as { hp: { value: number } }).hp.value;
+  const find = (slug: string) =>
+    actor.items.contents.find((i) => i.system.slug === slug);
+  const value = (slug: string) =>
+    (find(slug)?.system.value as { value: number } | undefined)?.value ?? 0;
+  const raise = (slug: string, by: number) => {
+    const at = find(slug);
+    if (at) at.system.value = { isValued: true, value: value(slug) + by };
+    else actor.items.contents.push(condition(slug, by));
+  };
+  const update = actor.update.getMockImplementation()!;
+  actor.update.mockImplementation(async (changes) => {
+    const before = hp();
+    await update(changes);
+    const after = hp();
+    if (before > 0 && after === 0)
+      setTimeout(() => raise("dying", 1 + value("wounded")), 30);
+    if (before === 0 && after > 0 && find("dying"))
+      setTimeout(() => {
+        actor.items.contents.splice(
+          actor.items.contents.indexOf(find("dying")!),
+          1,
+        );
+        setTimeout(() => raise("wounded", 1), 30);
+      }, 30);
+  });
+}
+
+describe("pf2e.resources.v1 hit points crossing 0", () => {
+  // Workbench's own writes may land after the request answered.
+  const later = () => new Promise((r) => setTimeout(r, 150));
+  const at = (actor: FakeCharacter, value: number) => {
+    (actor.system.attributes as { hp: { value: number } }).hp.value = value;
+  };
+
+  it.each([
+    ["without", false],
+    ["with", true],
+  ])("drops to dying once, %s Workbench", async (_, workbench) => {
+    const actor = fakeCharacter();
+    at(actor, 10);
+    if (workbench) withWorkbench(actor);
+    await run(actor, request({ hp: 0, conditions: { dying: 1 } }));
+    await later();
+    expect(held(actor)).toEqual(["dying:1"]);
+  });
+
+  it("keeps a dying value Workbench raised for wounded", async () => {
+    const actor = fakeCharacter([condition("wounded", 1)]);
+    at(actor, 10);
+    withWorkbench(actor);
+    await run(actor, request({ hp: 0, conditions: { dying: 1 } }));
+    await later();
+    expect(held(actor)).toEqual(["dying:2", "wounded:1"]);
+    const flag = (actor.flags[MODULE_ID] as Record<string, unknown>)
+      .pf2eResourcesV1 as { written: unknown };
+    expect(recordedFields(flag.written)["conditions.dying"]).toBe(2);
+  });
+
+  it.each([
+    ["without", false],
+    ["with", true],
+  ])("comes back with one wounded, %s Workbench", async (_, workbench) => {
+    const actor = fakeCharacter([condition("dying", 1)]);
+    at(actor, 0);
+    if (workbench) withWorkbench(actor);
+    await run(actor, request({ hp: 5, conditions: { dying: 0, wounded: 1 } }));
+    await later();
+    expect(held(actor)).toEqual(["wounded:1"]);
   });
 });
 
